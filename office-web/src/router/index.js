@@ -28,6 +28,8 @@ const agentCenterPage = () => import('../views/ai/center/Index.vue')
 const agentCenterDetailPage = () => import('../views/ai/center/Detail.vue')
 // W6.3.5 执行历史
 const agentHistoryPage = () => import('../views/ai/history/Index.vue')
+// W7.1.2 数据分析页
+const statsPage = () => import('../views/system/stats/Index.vue')
 
 const implementedPages = {
   '/system/user': systemUser,
@@ -46,7 +48,8 @@ const implementedPages = {
   '/approval/mine': approvalPage,
   '/approval/todo': approvalPage,
   '/approval/record': approvalPage,
-  '/system/workflow': workflowPage
+  '/system/workflow': workflowPage,
+  '/system/stats': statsPage
 }
 
 // 由菜单树自动生成业务占位路由（W1.4.3），已实现的页面不再生成占位
@@ -148,6 +151,11 @@ const implementedRoutes = [
     path: '/system/workflow',
     component: workflowPage,
     meta: { title: '工作流配置', permission: 'config:list' }
+  },
+  {
+    path: '/system/stats',
+    component: statsPage,
+    meta: { title: '数据统计', permission: 'stats:view' }
   }
 ]
 
