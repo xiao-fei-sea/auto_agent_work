@@ -37,11 +37,12 @@ import jakarta.servlet.http.HttpServletResponse;
 @EnableMethodSecurity
 public class SecurityConfig {
 
-    /** 匿名白名单：登录、注册、冒烟接口、Knife4j 文档、错误页 */
+    /** 匿名白名单：登录、注册、健康检查、冒烟接口、Knife4j 文档、错误页 */
     public static final String[] WHITE_LIST = {
             "/api/auth/login",
             "/api/auth/register",
             "/api/hello",
+            "/actuator/health",
             "/error",
             "/doc.html",
             "/webjars/**",

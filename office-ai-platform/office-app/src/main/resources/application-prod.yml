@@ -1,0 +1,86 @@
+# 生产环境配置（W8.1.4）
+# 通过 docker compose 注入环境变量，密钥不写入仓库。
+# 与开发环境的差异：连接容器名而非 localhost、关闭接口文档、暴露 actuator 健康检查、日志级别收敛。
+
+server:
+  port: ${SERVER_PORT:8080}
+  shutdown: graceful
+  tomcat:
+    connection-timeout: 20s
+
+spring:
+  datasource:
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    url: jdbc:mysql://${MYSQL_HOST:mysql}:${MYSQL_PORT:3306}/${MYSQL_DATABASE:office_ai}?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
+    username: ${MYSQL_USER:office}
+    password: ${MYSQL_PASSWORD}
+    hikari:
+      maximum-pool-size: 10
+      minimum-idle: 2
+      connection-timeout: 10000
+
+  data:
+    redis:
+      host: ${REDIS_HOST:redis}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD}
+      database: 0
+      timeout: 3s
+
+  rabbitmq:
+    host: ${RABBITMQ_HOST:rabbitmq}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USER:office}
+    password: ${RABBITMQ_PASSWORD}
+    virtual-host: ${RABBITMQ_VHOST:/}
+    publisher-confirm-type: correlated
+    publisher-returns: true
+    listener:
+      simple:
+        acknowledge-mode: manual
+        prefetch: 5
+        concurrency: 2
+        max-concurrency: 4
+        # 业务重试由 agent.retry.queue 控制，禁用容器级重试避免重复消费
+        retry:
+          enabled: false
+
+  lifecycle:
+    timeout-per-shutdown-phase: 20s
+
+# 生产关闭接口文档
+knife4j:
+  enable: false
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
+
+# 健康检查（容器 healthcheck 使用 /actuator/health）
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: never
+  health:
+    rabbit:
+      enabled: true
+    redis:
+      enabled: true
+
+# Flowable 首次启动自动建表（已存在则跳过），与开发环境保持一致
+flowable:
+  database-schema-update: true
+  async-executor-activate: false
+  idm:
+    enabled: false
+  check-process-definitions: true
+
+logging:
+  level:
+    root: info
+    com.office: info
