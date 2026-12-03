@@ -401,7 +401,7 @@ public class RuleBasedPlanner {
         if (clauses.length > 1) {
             // 多意图句式按分句定位日程片段，避免把任务描述并入日程标题
             for (String clause : clauses) {
-                if (containsAny(clause, "日程", "会议", "开会")
+                if (hasScheduleNoun(clause)
                         && containsAny(clause, "创建", "新建", "添加", "安排", "预约", "组织", "订", "约", "开")) {
                     source = clause;
                     break;
@@ -418,6 +418,7 @@ public class RuleBasedPlanner {
             // 「安排周五下午两点 项目评审会 邀请张三参加」：去掉动词与时间词后取剩余名词短语
             String rest = SCHEDULE_VERB.matcher(source).replaceFirst("");
             rest = TIME_PREFIX.matcher(rest).replaceAll(" ").trim();
+            rest = rest.replaceAll("^(并|且|然后|接着|再)\\s*", "").trim();
             // 中文数字时间（两点/十点半）不在 TIME_PREFIX 的数字分支内，单独清理
             rest = rest.replaceAll("^(?:[一二三四五六七八九十两\\d]{1,3}点(?:半|整)?[\\s，,]*)", "");
             rest = rest.replaceAll("(邀请|参加|参与|通知|地点|在).*$", "");

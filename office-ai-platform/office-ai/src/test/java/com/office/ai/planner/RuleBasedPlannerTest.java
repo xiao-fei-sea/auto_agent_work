@@ -66,6 +66,8 @@ class RuleBasedPlannerTest {
         assertEquals(4, plan.getSteps().size());
         assertEquals("TASK", plan.getSteps().get(0).getAgent());
         assertEquals("CALENDAR", plan.getSteps().get(1).getAgent());
+        // 日程标题只取日程分句，不应混入任务标题与负责人（W8.3.2 彩排修复）
+        assertEquals("项目评审会", plan.getSteps().get(1).getParams().get("title"));
         assertEquals("NOTIFICATION", plan.getSteps().get(2).getAgent());
         assertEquals("REVIEWER", plan.getSteps().get(3).getAgent());
     }
