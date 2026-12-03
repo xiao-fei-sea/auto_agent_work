@@ -21,8 +21,6 @@ public class ExecutionStatusCache {
 
     private static final Logger log = LoggerFactory.getLogger(ExecutionStatusCache.class);
 
-    public static final String KEY_PREFIX = "agent:execution:status:";
-
     public static final Duration TTL = Duration.ofMinutes(10);
 
     @Resource(name = "stringRedisTemplate")
@@ -66,6 +64,6 @@ public class ExecutionStatusCache {
     }
 
     private String key(Long executionId) {
-        return KEY_PREFIX + executionId;
+        return RedisKeys.executionStatus(executionId);
     }
 }

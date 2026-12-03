@@ -11,6 +11,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.office.ai.cache.RedisKeys;
 
 import jakarta.annotation.Resource;
 
@@ -25,9 +26,6 @@ import jakarta.annotation.Resource;
 public class SessionMemoryStore {
 
     private static final Logger log = LoggerFactory.getLogger(SessionMemoryStore.class);
-
-    /** 缓存键前缀 */
-    public static final String KEY_PREFIX = "agent:session:";
 
     /** 过期时间：30 分钟 */
     public static final Duration TTL = Duration.ofMinutes(30);
@@ -110,7 +108,7 @@ public class SessionMemoryStore {
     }
 
     private String key(Long sessionId) {
-        return KEY_PREFIX + sessionId;
+        return RedisKeys.sessionMemory(sessionId);
     }
 
     /** 会话记忆条目 */

@@ -23,6 +23,7 @@ import com.office.ai.agent.AgentResult;
 import com.office.ai.agent.AgentStateMachine;
 import com.office.ai.agent.ExecutionStatus;
 import com.office.ai.cache.ExecutionStatusCache;
+import com.office.ai.cache.RedisKeys;
 import com.office.ai.cache.RedisLock;
 import com.office.ai.entity.AgentExecution;
 import com.office.ai.entity.AgentStep;
@@ -141,7 +142,7 @@ public class Coordinator {
      * 同一执行通过 Redis 分布式锁串行处理，未抢到锁说明有其他消费者在推进，本轮直接返回。</p>
      */
     public void executeRound(Long executionId) {
-        String lockKey = "agent:execution:lock:" + executionId;
+        String lockKey = RedisKeys.executionLock(executionId);
         String owner = redisLock.acquire(lockKey, 3000L, 120_000L);
         if (owner == null) {
             log.info("执行 {} 正由其他消费者处理，跳过本轮调度", executionId);
