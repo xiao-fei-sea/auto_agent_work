@@ -24,6 +24,7 @@ import com.office.ai.mapper.AgentExecutionMapper;
 import com.office.ai.mapper.AgentStepMapper;
 import com.office.ai.mapper.AgentToolCallMapper;
 import com.office.ai.planner.AgentPlan;
+import com.office.ai.planner.AgentStepPlan;
 import com.office.ai.service.AgentExecutionService;
 import com.office.ai.service.AgentSessionService;
 import com.office.ai.support.JsonUtils;
@@ -97,8 +98,14 @@ public class AgentExecutionServiceImpl implements AgentExecutionService {
         vo.setCreateTime(execution.getCreateTime());
 
         AgentPlan plan = JsonUtils.fromJson(execution.getExecutionPlan(), AgentPlan.class);
+        Map<String, List<String>> dependsOnMap = new HashMap<>();
         if (plan != null) {
             vo.setGoal(plan.getGoal());
+            // 计划中的依赖关系用于前端展示 DAG 摘要（W6.3.4）
+            for (AgentStepPlan planStep : plan.stepMap().values()) {
+                dependsOnMap.put(planStep.getStepId(),
+                        planStep.getDependsOn() == null ? List.of() : planStep.getDependsOn());
+            }
         }
         Object message = JsonUtils.toMap(execution.getFinalResult()).get("message");
         if (message != null) {
@@ -108,7 +115,9 @@ public class AgentExecutionServiceImpl implements AgentExecutionService {
         Map<Long, List<ToolCallVO>> toolCalls = loadToolCalls(execution.getId());
         List<StepVO> steps = new ArrayList<>();
         for (AgentStep step : stepMapper.selectByExecution(execution.getId())) {
-            steps.add(toStepVO(step, toolCalls.getOrDefault(step.getId(), List.of())));
+            StepVO stepVO = toStepVO(step, toolCalls.getOrDefault(step.getId(), List.of()));
+            stepVO.setDependsOn(dependsOnMap.getOrDefault(step.getStepCode(), List.of()));
+            steps.add(stepVO);
         }
         vo.setSteps(steps);
         return vo;

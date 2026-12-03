@@ -56,55 +56,17 @@
         @current-change="handlePageChange"
       />
     </el-card>
-
-    <!-- 执行详情（W6.3.3 基础版，W6.3.4 完善为监控面板） -->
-    <el-drawer v-model="detailVisible" title="执行详情" size="720px">
-      <div v-loading="detailLoading">
-        <template v-if="detail">
-          <el-descriptions :column="2" border>
-            <el-descriptions-item label="执行编号">{{ detail.executionNo }}</el-descriptions-item>
-            <el-descriptions-item label="状态">
-              <el-tag :type="statusTagType(detail.status)">{{ statusText(detail.status) }}</el-tag>
-            </el-descriptions-item>
-            <el-descriptions-item label="原始需求" :span="2">{{ detail.userRequest }}</el-descriptions-item>
-            <el-descriptions-item label="计划目标" :span="2">{{ detail.goal || '-' }}</el-descriptions-item>
-            <el-descriptions-item label="步骤统计">
-              {{ detail.successSteps || 0 }}/{{ detail.totalSteps || 0 }} 成功，失败 {{ detail.failedSteps || 0 }}
-            </el-descriptions-item>
-            <el-descriptions-item label="耗时">{{ formatDuration(detail) }}</el-descriptions-item>
-            <el-descriptions-item label="发起时间">{{ detail.createTime || '-' }}</el-descriptions-item>
-            <el-descriptions-item label="结束时间">{{ detail.endTime || '-' }}</el-descriptions-item>
-            <el-descriptions-item label="结果提示" :span="2">{{ detail.message || '-' }}</el-descriptions-item>
-          </el-descriptions>
-
-          <el-table :data="detail.steps || []" border class="step-table">
-            <el-table-column prop="stepNo" label="#" width="50" />
-            <el-table-column prop="agentType" label="Agent" width="110" />
-            <el-table-column prop="actionType" label="动作" width="140" />
-            <el-table-column prop="description" label="步骤说明" min-width="180" show-overflow-tooltip />
-            <el-table-column label="状态" width="100">
-              <template #default="{ row }">
-                <el-tag size="small" :type="statusTagType(row.status)">{{ statusText(row.status) }}</el-tag>
-              </template>
-            </el-table-column>
-            <el-table-column label="重试" width="70">
-              <template #default="{ row }">{{ row.retryCount || 0 }}</template>
-            </el-table-column>
-            <el-table-column label="耗时" width="90">
-              <template #default="{ row }">{{ row.duration == null ? '-' : `${row.duration}ms` }}</template>
-            </el-table-column>
-          </el-table>
-        </template>
-      </div>
-    </el-drawer>
   </div>
 </template>
 
 <script setup>
 import { onMounted, reactive, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
-import { cancelExecution, executionDetail, executionPage } from '../../../api/agent'
+import { cancelExecution, executionPage } from '../../../api/agent'
+
+const router = useRouter()
 
 const statusOptions = [
   { label: '待执行', value: 'PENDING' },
@@ -132,10 +94,6 @@ const query = reactive({ pageNum: 1, pageSize: 10, status: '', keyword: '' })
 const rows = ref([])
 const total = ref(0)
 const loading = ref(false)
-
-const detailVisible = ref(false)
-const detailLoading = ref(false)
-const detail = ref(null)
 
 function statusText(status) {
   return STATUS_TEXT[status] || status || '-'
@@ -204,18 +162,8 @@ function handlePageChange(page) {
   load()
 }
 
-async function openDetail(row) {
-  detailVisible.value = true
-  detailLoading.value = true
-  detail.value = null
-  try {
-    const res = await executionDetail(row.id)
-    detail.value = res.data
-  } catch (e) {
-    detailVisible.value = false
-  } finally {
-    detailLoading.value = false
-  }
+function openDetail(row) {
+  router.push(`/ai/center/${row.id}`)
 }
 
 async function handleCancel(row) {
@@ -224,9 +172,6 @@ async function handleCancel(row) {
     await cancelExecution(row.id)
     ElMessage.success('已取消执行')
     load()
-    if (detail.value && detail.value.id === row.id) {
-      detailVisible.value = false
-    }
   } catch (e) {
     // 取消或请求失败
   }
@@ -249,9 +194,5 @@ onMounted(load)
 .pager {
   margin-top: 14px;
   justify-content: flex-end;
-}
-
-.step-table {
-  margin-top: 16px;
 }
 </style>

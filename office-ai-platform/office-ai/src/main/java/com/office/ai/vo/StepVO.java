@@ -40,6 +40,9 @@ public class StepVO {
     /** 步骤输出数据（工具返回的业务数据） */
     private Object data;
 
+    /** 依赖的前置步骤编码（来自执行计划，用于展示 DAG 依赖） */
+    private List<String> dependsOn;
+
     /** 工具调用明细 */
     private List<ToolCallVO> toolCalls;
 }

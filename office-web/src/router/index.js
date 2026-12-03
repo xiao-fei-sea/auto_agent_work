@@ -24,6 +24,8 @@ const approvalPage = () => import('../views/approval/Index.vue')
 const workflowPage = () => import('../views/system/workflow/Index.vue')
 // W6.3.3 Agent 执行中心列表
 const agentCenterPage = () => import('../views/ai/center/Index.vue')
+// W6.3.4 执行详情监控面板
+const agentCenterDetailPage = () => import('../views/ai/center/Detail.vue')
 
 const implementedPages = {
   '/system/user': systemUser,
@@ -128,6 +130,11 @@ const implementedRoutes = [
     path: '/ai/center',
     component: agentCenterPage,
     meta: { title: 'Agent 执行中心', permission: 'agent:execute' }
+  },
+  {
+    path: '/ai/center/:id',
+    component: agentCenterDetailPage,
+    meta: { title: '执行详情', permission: 'agent:execute' }
   },
   {
     path: '/system/workflow',
