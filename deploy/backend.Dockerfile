@@ -22,7 +22,7 @@ RUN mvn -q -B -DskipTests dependency:go-offline || true
 COPY office-ai-platform/ ./
 RUN mvn -q -B -DskipTests clean package
 
-FROM eclipse-temurin:17-jre AS runtime
+FROM eclipse-temurin:17-jre-alpine AS runtime
 WORKDIR /app
 
 # 时区与上传目录；上传目录由 compose 挂载持久化
@@ -30,9 +30,7 @@ ENV TZ=Asia/Shanghai \
     JAVA_OPTS="-Xms256m -Xmx512m" \
     FILE_UPLOAD_DIR=/app/uploads
 # curl 用于容器健康检查（/actuator/health）
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends curl tzdata \
-    && rm -rf /var/lib/apt/lists/* \
+RUN apk add --no-cache curl tzdata \
     && mkdir -p /app/uploads
 
 COPY --from=builder /build/office-ai-platform/office-app/target/office-app-1.0.0.jar app.jar

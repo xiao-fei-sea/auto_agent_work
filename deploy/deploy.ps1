@@ -57,6 +57,19 @@ function Invoke-Api {
     }
 }
 
+function Invoke-DockerExec {
+    # docker CLI writes warnings to stderr; with ErrorActionPreference=Stop that aborts the script,
+    # so run with a local preference and merge streams.
+    param([string[]]$DockerArgs)
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        return ((& docker exec @DockerArgs 2>&1 | Out-String).Trim())
+    } finally {
+        $ErrorActionPreference = $previous
+    }
+}
+
 if (-not (Test-Path '.env')) {
     Copy-Item '.env.example' '.env'
     Write-Output "[deploy] .env created from .env.example, please review secrets before production use"
@@ -83,9 +96,15 @@ $redisPass = Read-EnvValue 'REDIS_PASSWORD' 'Redis@123456'
 $base = "http://127.0.0.1:$backendPort"
 
 Write-Output "===== STEP 3: wait for backend health ====="
-$health = Wait-Http -Url "$base/actuator/health" -Timeout $TimeoutSeconds -Check { param($r) $r.Content -match 'UP' }
+$health = Wait-Http -Url "$base/actuator/health" -Timeout $TimeoutSeconds -Check {
+    param($r)
+    # Invoke-WebRequest 对 application/json 返回 byte[]，需按 UTF-8 解码后再匹配
+    $text = [System.Text.Encoding]::UTF8.GetString($r.RawContentStream.ToArray())
+    return ($text -match 'UP')
+}
 if (-not $health) { throw "backend health check timeout" }
-Write-Output "[deploy] backend health: $($health.Content)"
+$healthText = [System.Text.Encoding]::UTF8.GetString($health.RawContentStream.ToArray())
+Write-Output "[deploy] backend health: $healthText"
 
 Write-Output "===== STEP 4: 8 validations ====="
 $results = @()
@@ -94,17 +113,18 @@ $front = Wait-Http -Url "http://127.0.0.1:$frontendPort/" -Timeout 60
 $results += [pscustomobject]@{ No = 1; Item = 'frontend page'; Result = if ($front -and $front.StatusCode -eq 200) { 'PASS' } else { 'FAIL' } }
 
 $healthResp = Invoke-WebRequest -Uri "$base/actuator/health" -UseBasicParsing
-$results += [pscustomobject]@{ No = 2; Item = 'actuator health'; Result = if ($healthResp.Content -match '"UP"') { 'PASS' } else { 'FAIL' } }
+$healthBody = [System.Text.Encoding]::UTF8.GetString($healthResp.RawContentStream.ToArray())
+$results += [pscustomobject]@{ No = 2; Item = 'actuator health'; Result = if ($healthBody -match '"UP"') { 'PASS' } else { 'FAIL' } }
 
 $login = Invoke-Api -Method 'POST' -Url "$base/api/auth/login" -Payload @{ username = 'admin'; password = '123456' }
 $token = $null
 if ($login.body -and $login.body.code -eq 200) { $token = $login.body.data.token }
 $results += [pscustomobject]@{ No = 3; Item = 'login api'; Result = if ($token) { 'PASS' } else { 'FAIL' } }
 
-$mysqlPing = docker exec office-mysql mysqladmin ping -h 127.0.0.1 -uroot "-p$mysqlPass" 2>$null
+$mysqlPing = Invoke-DockerExec @('office-mysql', 'mysqladmin', 'ping', '-h', '127.0.0.1', '-uroot', "-p$mysqlPass")
 $results += [pscustomobject]@{ No = 4; Item = 'mysql ping'; Result = if ($mysqlPing -match 'alive') { 'PASS' } else { 'FAIL' } }
 
-$redisPing = docker exec office-redis redis-cli -a $redisPass ping 2>$null
+$redisPing = Invoke-DockerExec @('office-redis', 'redis-cli', '-a', $redisPass, 'ping')
 $results += [pscustomobject]@{ No = 5; Item = 'redis ping'; Result = if ($redisPing -match 'PONG') { 'PASS' } else { 'FAIL' } }
 
 try {
