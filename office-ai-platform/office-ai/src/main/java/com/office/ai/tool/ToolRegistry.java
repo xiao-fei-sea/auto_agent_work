@@ -44,7 +44,7 @@ public class ToolRegistry {
             "NOTIFICATION", Set.of("NOTIFICATION", "EMPLOYEE"),
             "REVIEWER", Set.of("TASK", "CALENDAR", "FILE"),
             "PLANNER", Set.of("EMPLOYEE", "QUERY"),
-            "CHAT", Set.of("TASK", "CALENDAR", "FILE", "EMPLOYEE", "APPROVAL")
+            "CHAT", Set.of("TASK", "CALENDAR", "FILE", "EMPLOYEE", "NOTIFICATION", "APPROVAL")
     );
 
     private final Map<String, RegisteredTool> tools = new LinkedHashMap<>();

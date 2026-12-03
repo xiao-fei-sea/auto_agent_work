@@ -77,6 +77,9 @@ public class OfflineAssistant {
     private static final Pattern LOCATION_IN = Pattern.compile(
             "在\\s*([\\u4e00-\\u9fa5A-Za-z0-9]{2,15})\\s*(?:开会|开个会|会议|讨论|进行)");
 
+    private static final Pattern NOTIFY_LEAD = Pattern.compile(
+            "^通知(?:一下)?\\s*([\\u4e00-\\u9fa5]{2,4}(?:、[\\u4e00-\\u9fa5]{2,4})*)");
+
     private static final Pattern NOTIFY_TO = Pattern.compile(
             "(?:发给|发送给|告诉|提醒)\\s*([\\u4e00-\\u9fa5]{2,4}(?:、[\\u4e00-\\u9fa5]{2,4})*)");
 
@@ -147,6 +150,10 @@ public class OfflineAssistant {
         if (!containsAny(text, "日程", "会议", "开会")) {
             return false;
         }
+        // 「通知某人开会」属于通知意图，不能误判为创建会议
+        if (text.contains("通知")) {
+            return false;
+        }
         if (containsAny(text, "查询", "查看", "看看", "有哪些", "有什么", "多少", "列出", "哪些")) {
             return false;
         }
@@ -173,7 +180,9 @@ public class OfflineAssistant {
     }
 
     private boolean isSendNotification(String text) {
-        return text.contains("通知") && containsAny(text, "发送", "发给", "推送", "提醒", "告诉", "给");
+        return text.contains("通知")
+                && (containsAny(text, "发送", "发给", "推送", "提醒", "告诉", "给")
+                || NOTIFY_LEAD.matcher(text).find());
     }
 
     // ---------------- 任务 ----------------
@@ -466,7 +475,7 @@ public class OfflineAssistant {
     }
 
     private List<String> extractReceivers(String message) {
-        for (Pattern pattern : new Pattern[] {NOTIFY_TO, NOTIFY_GIVE}) {
+        for (Pattern pattern : new Pattern[] {NOTIFY_LEAD, NOTIFY_TO, NOTIFY_GIVE}) {
             Matcher matcher = pattern.matcher(message);
             if (matcher.find()) {
                 List<String> names = new ArrayList<>();
