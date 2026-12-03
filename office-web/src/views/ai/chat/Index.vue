@@ -28,15 +28,18 @@
           </div>
           <div class="session-list">
             <div
-              v-for="item in sessions"
+              v-for="(item, index) in sessions"
               :key="item.id"
               class="session-item"
               :class="{ active: item.id === currentSessionId }"
               @click="selectSession(item.id)"
             >
               <div class="session-main">
-                <div class="session-title">{{ item.title }}</div>
-                <div class="session-meta">{{ item.messageCount }} 条 · {{ item.updateTime || item.createTime }}</div>
+                <div class="session-title">
+                  <span class="title-text">{{ item.title }}</span>
+                  <el-tag v-if="index === 0 && !keyword" size="small" class="recent-tag">最近</el-tag>
+                </div>
+                <div class="session-meta">{{ item.messageCount }} 条 · {{ formatTime(item.updateTime || item.createTime) }}</div>
               </div>
               <el-dropdown trigger="click" @command="(cmd) => onSessionCommand(cmd, item)">
                 <span class="session-more" @click.stop>⋮</span>
@@ -48,7 +51,11 @@
                 </template>
               </el-dropdown>
             </div>
-            <el-empty v-if="!sessions.length" description="暂无会话" :image-size="60" />
+            <el-empty
+              v-if="!sessions.length"
+              :description="keyword ? '没有匹配的会话' : '暂无会话'"
+              :image-size="60"
+            />
           </div>
         </aside>
 
@@ -266,10 +273,33 @@ function timelineType(item) {
 async function loadSessions() {
   try {
     const res = await pageSessions({ pageNum: 1, pageSize: 50, keyword: keyword.value || undefined })
-    sessions.value = res.data.list || []
+    // 最近使用排序（W6.3.1）：服务端按更新时间倒序，前端再兜底一次，避免时间格式差异导致乱序
+    sessions.value = (res.data.list || []).slice().sort((a, b) => {
+      const left = timeValue(a.updateTime || a.createTime)
+      const right = timeValue(b.updateTime || b.createTime)
+      if (left !== right) {
+        return right - left
+      }
+      return (b.id || 0) - (a.id || 0)
+    })
   } catch (e) {
     // 请求拦截器已统一提示
   }
+}
+
+function timeValue(text) {
+  if (!text) {
+    return 0
+  }
+  const value = new Date(String(text).replace(' ', 'T')).getTime()
+  return Number.isNaN(value) ? 0 : value
+}
+
+function formatTime(text) {
+  if (!text) {
+    return '-'
+  }
+  return String(text).replace('T', ' ').slice(0, 16)
 }
 
 async function selectSession(id) {
@@ -582,11 +612,24 @@ onMounted(async () => {
 }
 
 .session-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   font-size: 13px;
   color: #303133;
   white-space: nowrap;
   overflow: hidden;
+}
+
+.title-text {
+  overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.recent-tag {
+  flex-shrink: 0;
+  transform: scale(0.85);
+  transform-origin: left center;
 }
 
 .session-meta {
