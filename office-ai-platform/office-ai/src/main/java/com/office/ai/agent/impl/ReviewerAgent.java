@@ -13,6 +13,11 @@ import com.office.ai.agent.AgentContext;
 import com.office.ai.agent.AgentResult;
 import com.office.ai.agent.AgentType;
 import com.office.ai.agent.OfficeAgent;
+import com.office.ai.llm.LlmChatRequest;
+import com.office.ai.llm.LlmChatResponse;
+import com.office.ai.llm.LlmClient;
+import com.office.ai.llm.LlmMessage;
+import com.office.ai.support.JsonUtils;
 import com.office.common.exception.BusinessException;
 import com.office.common.result.ResultCode;
 import com.office.schedule.service.ScheduleService;
@@ -40,6 +45,9 @@ public class ReviewerAgent implements OfficeAgent {
     @Resource
     private ScheduleService scheduleService;
 
+    @Resource
+    private LlmClient llmClient;
+
     @Override
     public String getAgentType() {
         return AgentType.REVIEWER.name();
@@ -62,26 +70,82 @@ public class ReviewerAgent implements OfficeAgent {
             }
         }
 
-        boolean pass = checks.stream().allMatch(check -> Boolean.TRUE.equals(check.get("pass")));
+        boolean programmaticPass = checks.stream().allMatch(check -> Boolean.TRUE.equals(check.get("pass")));
+        Map<String, Object> semantic = semanticCheck(context);
+        boolean semanticSkipped = Boolean.TRUE.equals(semantic.get("skipped"));
+        boolean semanticPass = semanticSkipped || Boolean.TRUE.equals(semantic.get("pass"));
+        boolean pass = programmaticPass && semanticPass;
+
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("pass", pass);
         payload.put("checks", checks);
         payload.put("checkedCount", checks.size());
+        payload.put("semanticSkipped", semanticSkipped);
+        payload.put("semantic", semantic);
 
-        if (checks.isEmpty()) {
-            return AgentResult.success("没有需要回查的业务数据，复核通过", payload);
-        }
-        if (!pass) {
+        if (!programmaticPass) {
             String reason = checks.stream()
                     .filter(check -> !Boolean.TRUE.equals(check.get("pass")))
                     .map(check -> String.valueOf(check.get("message")))
                     .reduce((first, second) -> first + "；" + second)
                     .orElse("存在未通过的校验项");
-            AgentResult result = AgentResult.fail(ResultCode.SERVER_ERROR.getCode(), "执行结果复核未通过：" + reason);
-            result.setData(payload);
-            return result;
+            return fail("执行结果复核未通过：" + reason, payload);
         }
-        return AgentResult.success("复核通过，共校验 " + checks.size() + " 项业务数据", payload);
+        if (!semanticPass) {
+            return fail("执行结果语义复核未通过：" + semantic.get("reason"), payload);
+        }
+        if (checks.isEmpty()) {
+            return AgentResult.success("没有需要回查的业务数据，复核通过", payload);
+        }
+        String message = semanticSkipped
+                ? "复核通过，共校验 " + checks.size() + " 项业务数据（语义校验已跳过）"
+                : "复核通过，共校验 " + checks.size() + " 项业务数据，语义校验一致";
+        return AgentResult.success(message, payload);
+    }
+
+    private AgentResult fail(String message, Map<String, Object> payload) {
+        AgentResult result = AgentResult.fail(ResultCode.SERVER_ERROR.getCode(), message);
+        result.setData(payload);
+        return result;
+    }
+
+    /**
+     * AI 语义校验（W4.3.5）：模型可用时比对「用户原始需求 vs 各步骤执行结果」，
+     * 不可用或校验异常时跳过并标注 semanticSkipped=true，不影响程序化校验结论。
+     */
+    private Map<String, Object> semanticCheck(AgentContext context) {
+        Map<String, Object> semantic = new LinkedHashMap<>();
+        if (!llmClient.isAvailable()) {
+            semantic.put("skipped", true);
+            semantic.put("reason", "未配置模型密钥，语义校验跳过");
+            return semantic;
+        }
+        try {
+            LlmChatRequest request = new LlmChatRequest();
+            request.setJsonMode(true);
+            request.setTemperature(0.0);
+            request.getMessages().add(LlmMessage.system(
+                    "你是办公自动化执行结果校验助手。对比用户原始需求与各步骤执行结果，判断是否完整满足需求。"
+                            + "只输出 JSON：{\"pass\":true 或 false,\"reason\":\"中文原因，50 字以内\"}，不要输出其他内容。"));
+            request.getMessages().add(LlmMessage.user("用户原始需求："
+                    + (context.getUserRequest() == null ? "" : context.getUserRequest())
+                    + "\n各步骤执行结果：" + JsonUtils.toJson(context.getVariables())));
+            LlmChatResponse response = llmClient.chat(request);
+            Map<String, Object> parsed = JsonUtils.toMap(response == null ? null : response.getContent());
+            if (parsed.isEmpty() || parsed.get("pass") == null) {
+                semantic.put("skipped", true);
+                semantic.put("reason", "模型语义校验输出非法，已跳过");
+                return semantic;
+            }
+            semantic.put("skipped", false);
+            semantic.put("pass", Boolean.parseBoolean(String.valueOf(parsed.get("pass"))));
+            semantic.put("reason", parsed.get("reason") == null ? "模型未给出原因" : String.valueOf(parsed.get("reason")));
+            return semantic;
+        } catch (Exception e) {
+            semantic.put("skipped", true);
+            semantic.put("reason", "语义校验调用失败，已跳过：" + e.getMessage());
+            return semantic;
+        }
     }
 
     // ---------------- 任务回查 ----------------
