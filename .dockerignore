@@ -1,0 +1,13 @@
+# Docker 构建上下文排除项（W8.1.1）
+# 上下文为仓库根目录，排除构建产物、依赖与本地临时文件，避免镜像构建缓慢或携带无关数据
+.git
+.gitignore
+.trae
+.tmp-w56
+.idea
+.vscode
+**/target
+**/node_modules
+**/dist
+docs
+*.log
