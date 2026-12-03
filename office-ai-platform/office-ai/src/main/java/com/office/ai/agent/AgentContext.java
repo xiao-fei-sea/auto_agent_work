@@ -31,6 +31,9 @@ public class AgentContext {
     /** 步骤编码，如 S1 */
     private String stepCode;
 
+    /** 动作类型，取值见 ActionType，由执行器从计划中带入 */
+    private String action;
+
     /** 步骤说明，可直接作为执行日志 */
     private String stepDescription;
 
