@@ -1,0 +1,235 @@
+package com.office.ai.coordinator;
+
+import java.time.LocalDateTime;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
+import org.springframework.stereotype.Component;
+
+import com.office.ai.agent.AgentContext;
+import com.office.ai.agent.AgentRegistry;
+import com.office.ai.agent.AgentResult;
+import com.office.ai.agent.AgentStateMachine;
+import com.office.ai.agent.ExecutionStatus;
+import com.office.ai.entity.AgentExecution;
+import com.office.ai.entity.AgentStep;
+import com.office.ai.mapper.AgentStepMapper;
+import com.office.ai.planner.AgentStepPlan;
+import com.office.ai.support.AgentSecurityContext;
+import com.office.ai.support.JsonUtils;
+import com.office.ai.tool.ToolContext;
+import com.office.common.result.ResultCode;
+import com.office.common.security.LoginUser;
+
+import jakarta.annotation.Resource;
+
+/**
+ * 步骤执行器（W4.4.5）。
+ *
+ * <p>职责：以发起人身份在独立线程中执行单个 Agent 步骤，并统一处理
+ * 30 秒超时、最多 3 次重试（500ms/1000ms 退避）、幂等（已成功步骤不重复执行）、
+ * 状态机流转（PENDING → RUNNING → SUCCESS/FAILED/WAITING_CONFIRM）与异常兜底。</p>
+ *
+ * <p>步骤状态与输出实时落库，供执行详情与历史分页查询。</p>
+ */
+@Component
+public class AgentExecutor {
+
+    private static final Logger log = LoggerFactory.getLogger(AgentExecutor.class);
+
+    /** 单次步骤执行超时（毫秒） */
+    public static final long STEP_TIMEOUT_MS = 30_000L;
+
+    /** 单步骤最大执行次数（含首次） */
+    public static final int MAX_ATTEMPTS = 3;
+
+    /** 首次重试退避（毫秒），第 n 次重试等待 n × 500ms */
+    public static final long RETRY_BACKOFF_MS = 500L;
+
+    @Resource
+    private AgentRegistry agentRegistry;
+
+    @Resource
+    private AgentStepMapper stepMapper;
+
+    @Resource(name = "agentStepExecutorPool")
+    private ThreadPoolTaskExecutor agentStepExecutorPool;
+
+    /**
+     * 执行单个步骤。
+     *
+     * @param execution 执行主表记录
+     * @param planStep  计划中的步骤定义
+     * @param step      步骤实体（需含主键）
+     * @param loginUser 发起人，用于线程内身份绑定
+     * @param variables 前序步骤输出
+     */
+    public AgentResult execute(AgentExecution execution, AgentStepPlan planStep, AgentStep step,
+                               LoginUser loginUser, Map<String, Object> variables) {
+        AgentStep current = stepMapper.selectById(step.getId());
+        if (current == null) {
+            return AgentResult.fail(ResultCode.NOT_FOUND.getCode(), "步骤记录不存在：" + step.getId());
+        }
+        if (ExecutionStatus.SUCCESS.name().equals(current.getStatus())) {
+            // 幂等：已成功步骤直接返回历史结果，不重复产生业务数据
+            return cachedResult(current);
+        }
+        ExecutionStatus status = ExecutionStatus.of(current.getStatus());
+        if (status == ExecutionStatus.WAITING_CONFIRM || status == ExecutionStatus.CANCELLED
+                || status == ExecutionStatus.SKIPPED) {
+            return AgentResult.fail(ResultCode.EXEC_CANCELLED.getCode(),
+                    "步骤当前状态为 " + current.getStatus() + "，不再执行");
+        }
+
+        step.setStatus(current.getStatus());
+        AgentContext context = buildContext(execution, planStep, step, loginUser, variables);
+        AgentResult result = null;
+        for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+            markRunning(step, attempt - 1);
+            result = invoke(context, loginUser, planStep);
+            if (result.isSuccess() || result.isNeedConfirm()) {
+                break;
+            }
+            log.warn("执行 {} 步骤 {} 第 {} 次失败：{}", execution.getId(), planStep.getStepId(),
+                    attempt, result.getMessage());
+            if (attempt < MAX_ATTEMPTS) {
+                markRetrying(step);
+                sleep(RETRY_BACKOFF_MS * attempt);
+            }
+        }
+        persistResult(step, result);
+        return result;
+    }
+
+    // ---------------- 超时与身份绑定 ----------------
+
+    private AgentResult invoke(AgentContext context, LoginUser loginUser, AgentStepPlan planStep) {
+        Future<AgentResult> future = agentStepExecutorPool.submit(() -> AgentSecurityContext.callAs(loginUser,
+                () -> agentRegistry.get(planStep.getAgent()).execute(context)));
+        try {
+            return future.get(STEP_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+        } catch (TimeoutException e) {
+            future.cancel(true);
+            log.warn("步骤 {} 执行超时（{} 秒）", planStep.getStepId(), STEP_TIMEOUT_MS / 1000);
+            return AgentResult.fail(ResultCode.SERVER_ERROR.getCode(),
+                    "步骤执行超时（" + STEP_TIMEOUT_MS / 1000 + " 秒）");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            future.cancel(true);
+            return AgentResult.fail(ResultCode.SERVER_ERROR.getCode(), "步骤执行被中断");
+        } catch (ExecutionException e) {
+            Throwable cause = e.getCause() == null ? e : e.getCause();
+            log.error("步骤 {} 执行异常", planStep.getStepId(), cause);
+            return AgentResult.fail(ResultCode.SERVER_ERROR.getCode(),
+                    "步骤执行异常：" + (cause.getMessage() == null ? cause.getClass().getSimpleName() : cause.getMessage()));
+        }
+    }
+
+    // ---------------- 状态流转与落库 ----------------
+
+    private void markRunning(AgentStep step, int retryCount) {
+        ExecutionStatus current = ExecutionStatus.of(step.getStatus());
+        if (current == ExecutionStatus.PENDING) {
+            AgentStateMachine.transit(current.name(), ExecutionStatus.RUNNING.name());
+        } else if (current == ExecutionStatus.FAILED || current == ExecutionStatus.RETRYING) {
+            if (current == ExecutionStatus.FAILED) {
+                AgentStateMachine.transit(ExecutionStatus.FAILED.name(), ExecutionStatus.RETRYING.name());
+            }
+            AgentStateMachine.transit(ExecutionStatus.RETRYING.name(), ExecutionStatus.RUNNING.name());
+        } else if (current != ExecutionStatus.RUNNING) {
+            throw new com.office.common.exception.BusinessException(ResultCode.SERVER_ERROR,
+                    "步骤 " + step.getStepCode() + " 状态不允许执行：" + step.getStatus());
+        }
+        step.setStatus(ExecutionStatus.RUNNING.name());
+        step.setRetryCount(retryCount);
+        if (step.getStartTime() == null) {
+            step.setStartTime(LocalDateTime.now());
+        }
+        stepMapper.updateById(step);
+    }
+
+    /** 失败后进入重试：RUNNING → FAILED → RETRYING，保证流转合法 */
+    private void markRetrying(AgentStep step) {
+        AgentStateMachine.transit(ExecutionStatus.RUNNING.name(), ExecutionStatus.FAILED.name());
+        step.setStatus(ExecutionStatus.FAILED.name());
+        stepMapper.updateById(step);
+
+        AgentStateMachine.transit(ExecutionStatus.FAILED.name(), ExecutionStatus.RETRYING.name());
+        step.setStatus(ExecutionStatus.RETRYING.name());
+        stepMapper.updateById(step);
+    }
+
+    private void persistResult(AgentStep step, AgentResult result) {
+        step.setEndTime(LocalDateTime.now());
+        Map<String, Object> output = new LinkedHashMap<>();
+        output.put("success", result.isSuccess());
+        output.put("message", result.getMessage());
+        output.put("data", result.getData());
+        step.setOutputData(JsonUtils.toJson(output));
+
+        if (result.isNeedConfirm()) {
+            AgentStateMachine.transit(step.getStatus(), ExecutionStatus.WAITING_CONFIRM.name());
+            step.setStatus(ExecutionStatus.WAITING_CONFIRM.name());
+        } else if (result.isSuccess()) {
+            AgentStateMachine.transit(step.getStatus(), ExecutionStatus.SUCCESS.name());
+            step.setStatus(ExecutionStatus.SUCCESS.name());
+        } else {
+            AgentStateMachine.transit(step.getStatus(), ExecutionStatus.FAILED.name());
+            step.setStatus(ExecutionStatus.FAILED.name());
+        }
+        stepMapper.updateById(step);
+    }
+
+    private AgentResult cachedResult(AgentStep step) {
+        Map<String, Object> output = JsonUtils.toMap(step.getOutputData());
+        Object message = output.get("message");
+        Map<String, Object> data = JsonUtils.toMap(JsonUtils.toJson(output.get("data")));
+        return AgentResult.success(message == null ? "步骤已执行成功，跳过重复执行" : String.valueOf(message), data);
+    }
+
+    private void sleep(long millis) {
+        try {
+            Thread.sleep(millis);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    // ---------------- 上下文组装 ----------------
+
+    private AgentContext buildContext(AgentExecution execution, AgentStepPlan planStep, AgentStep step,
+                                      LoginUser loginUser, Map<String, Object> variables) {
+        ToolContext toolContext = new ToolContext();
+        toolContext.setUserId(loginUser.getId());
+        toolContext.setUsername(loginUser.getUsername());
+        toolContext.setDeptId(loginUser.getDeptId());
+        toolContext.setRoles(loginUser.getRoles());
+        toolContext.setPermissions(loginUser.getPermissions());
+        toolContext.setExecutionId(execution.getId());
+        toolContext.setStepId(step.getId());
+        toolContext.setAgentType(planStep.getAgent());
+        toolContext.setSessionId(execution.getSessionId());
+        toolContext.setVariables(variables);
+
+        AgentContext context = new AgentContext();
+        context.setExecutionId(execution.getId());
+        context.setUserId(loginUser.getId());
+        context.setSessionId(execution.getSessionId());
+        context.setUserRequest(execution.getUserRequest());
+        context.setStepCode(planStep.getStepId());
+        context.setAction(planStep.getAction());
+        context.setStepDescription(planStep.getDescription());
+        context.setParams(planStep.getParams() == null
+                ? new LinkedHashMap<>() : new LinkedHashMap<>(planStep.getParams()));
+        context.setVariables(variables);
+        context.setToolContext(toolContext);
+        return context;
+    }
+}

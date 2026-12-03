@@ -19,8 +19,6 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.stereotype.Component;
 
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
-import com.office.ai.agent.AgentContext;
-import com.office.ai.agent.AgentRegistry;
 import com.office.ai.agent.AgentResult;
 import com.office.ai.agent.AgentStateMachine;
 import com.office.ai.agent.ExecutionStatus;
@@ -33,9 +31,7 @@ import com.office.ai.planner.AgentStepPlan;
 import com.office.ai.planner.DagUtils;
 import com.office.ai.planner.PlanValidator;
 import com.office.ai.planner.PlannerAgent;
-import com.office.ai.support.AgentSecurityContext;
 import com.office.ai.support.JsonUtils;
-import com.office.ai.tool.ToolContext;
 import com.office.ai.vo.ExecutionSubmitVO;
 import com.office.common.exception.BusinessException;
 import com.office.common.result.ResultCode;
@@ -73,7 +69,7 @@ public class Coordinator {
     private PlanValidator planValidator;
 
     @Resource
-    private AgentRegistry agentRegistry;
+    private AgentExecutor agentExecutor;
 
     @Resource
     private SysUserService sysUserService;
@@ -220,103 +216,43 @@ public class Coordinator {
                 AgentStep entity = stepIndex.get(code);
                 if (entity != null) {
                     changeStepStatus(entity, ExecutionStatus.SKIPPED);
+                    entity.setEndTime(LocalDateTime.now());
+                    stepMapper.updateById(entity);
                 }
                 changed = true;
             }
         }
     }
 
+    /** 交由步骤执行器完成超时、重试、幂等与状态落库，这里只同步内存状态与步骤间变量 */
     private void executeStep(AgentExecution execution, AgentStepPlan planStep, AgentStep entity,
                              LoginUser loginUser, ConcurrentMap<String, ExecutionStatus> statuses,
                              ConcurrentMap<String, Object> variables) {
         statuses.put(planStep.getStepId(), ExecutionStatus.RUNNING);
+        AgentResult result;
         try {
-            changeStepStatus(entity, ExecutionStatus.RUNNING);
-            entity.setStartTime(LocalDateTime.now());
-            entity.setRetryCount(0);
-            stepMapper.updateById(entity);
-
-            AgentContext context = buildContext(execution, planStep, entity, loginUser, variables);
-            AgentResult result;
-            try {
-                // 异步线程没有 HTTP 请求携带的认证上下文，必须显式绑定发起人身份
-                result = AgentSecurityContext.callAs(loginUser,
-                        () -> agentRegistry.get(planStep.getAgent()).execute(context));
-            } catch (Exception e) {
-                log.error("执行 {} 步骤 {} 调用 Agent 异常", execution.getId(), planStep.getStepId(), e);
-                result = AgentResult.fail(ResultCode.SERVER_ERROR.getCode(),
-                        "步骤执行异常：" + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage()));
-            }
-            applyResult(planStep, entity, result, statuses, variables);
+            result = agentExecutor.execute(execution, planStep, entity, loginUser, variables);
         } catch (Exception e) {
-            log.error("执行 {} 步骤 {} 落库异常", execution.getId(), planStep.getStepId(), e);
-            entity.setStatus(ExecutionStatus.FAILED.name());
-            entity.setEndTime(LocalDateTime.now());
-            stepMapper.updateById(entity);
-            statuses.put(planStep.getStepId(), ExecutionStatus.FAILED);
+            log.error("执行 {} 步骤 {} 异常", execution.getId(), planStep.getStepId(), e);
+            result = AgentResult.fail(ResultCode.SERVER_ERROR.getCode(),
+                    "步骤执行异常：" + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage()));
         }
-    }
-
-    /** 结果落库：敏感操作挂起等待确认，成功输出进入后续步骤变量，失败置 FAILED */
-    private void applyResult(AgentStepPlan planStep, AgentStep entity, AgentResult result,
-                             ConcurrentMap<String, ExecutionStatus> statuses,
-                             ConcurrentMap<String, Object> variables) {
-        entity.setEndTime(LocalDateTime.now());
-        Map<String, Object> output = new LinkedHashMap<>();
-        output.put("success", result.isSuccess());
-        output.put("message", result.getMessage());
-        output.put("data", result.getData());
-        entity.setOutputData(JsonUtils.toJson(output));
-
         if (result.isNeedConfirm()) {
-            changeStepStatus(entity, ExecutionStatus.WAITING_CONFIRM);
             statuses.put(planStep.getStepId(), ExecutionStatus.WAITING_CONFIRM);
         } else if (result.isSuccess()) {
-            changeStepStatus(entity, ExecutionStatus.SUCCESS);
             statuses.put(planStep.getStepId(), ExecutionStatus.SUCCESS);
             if (result.getData() != null) {
                 variables.put(planStep.getStepId(), result.getData());
             }
         } else {
-            changeStepStatus(entity, ExecutionStatus.FAILED);
             statuses.put(planStep.getStepId(), ExecutionStatus.FAILED);
         }
-        stepMapper.updateById(entity);
     }
 
-    /** 状态机校验后更新步骤状态 */
+    /** 状态机校验后更新步骤状态（仅改内存实体，落库由调用方完成） */
     private void changeStepStatus(AgentStep entity, ExecutionStatus target) {
         AgentStateMachine.transit(entity.getStatus(), target.name());
         entity.setStatus(target.name());
-    }
-
-    private AgentContext buildContext(AgentExecution execution, AgentStepPlan planStep, AgentStep entity,
-                                      LoginUser loginUser, ConcurrentMap<String, Object> variables) {
-        ToolContext toolContext = new ToolContext();
-        toolContext.setUserId(loginUser.getId());
-        toolContext.setUsername(loginUser.getUsername());
-        toolContext.setDeptId(loginUser.getDeptId());
-        toolContext.setRoles(loginUser.getRoles());
-        toolContext.setPermissions(loginUser.getPermissions());
-        toolContext.setExecutionId(execution.getId());
-        toolContext.setStepId(entity.getId());
-        toolContext.setAgentType(planStep.getAgent());
-        toolContext.setSessionId(execution.getSessionId());
-        toolContext.setVariables(variables);
-
-        AgentContext context = new AgentContext();
-        context.setExecutionId(execution.getId());
-        context.setUserId(loginUser.getId());
-        context.setSessionId(execution.getSessionId());
-        context.setUserRequest(execution.getUserRequest());
-        context.setStepCode(planStep.getStepId());
-        context.setAction(planStep.getAction());
-        context.setStepDescription(planStep.getDescription());
-        context.setParams(planStep.getParams() == null
-                ? new LinkedHashMap<>() : new LinkedHashMap<>(planStep.getParams()));
-        context.setVariables(variables);
-        context.setToolContext(toolContext);
-        return context;
     }
 
     // ---------------- 执行状态与结果汇总 ----------------
