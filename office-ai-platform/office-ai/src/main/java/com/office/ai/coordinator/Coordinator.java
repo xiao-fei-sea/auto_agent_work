@@ -307,6 +307,11 @@ public class Coordinator {
                         AgentStep patch = new AgentStep();
                         patch.setId(entity.getId());
                         patch.setEndTime(entity.getEndTime());
+                        // 记录跳过原因，便于执行详情排查（W5.4.3）
+                        Map<String, Object> output = new LinkedHashMap<>();
+                        output.put("success", false);
+                        output.put("message", "上游步骤失败或已跳过，本步骤不再执行");
+                        patch.setOutputData(JsonUtils.toJson(output));
                         stepMapper.updateById(patch);
                     }
                 }
