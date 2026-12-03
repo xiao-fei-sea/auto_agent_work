@@ -34,12 +34,13 @@ public class AgentExecutionController {
     @Resource
     private AgentExecutionService executionService;
 
-    @Operation(summary = "提交任务并同步执行",
-            description = "Planner 拆解需求后按 DAG 调度多 Agent 执行，返回执行编号与最终状态")
+    @Operation(summary = "提交任务并异步执行",
+            description = "提交后立即返回执行编号（状态 PENDING），计划生成与多 Agent 调度通过消息队列异步推进，"
+                    + "可通过执行详情接口轮询进度")
     @PostMapping("/execute")
     @PreAuthorize("hasPermission('agent:execute')")
     public Result<ExecutionSubmitVO> execute(@RequestBody @Valid ExecuteDTO dto) {
-        return Result.success("执行完成", executionService.submit(dto));
+        return Result.success("任务已提交，正在异步执行", executionService.submit(dto));
     }
 
     @Operation(summary = "执行详情", description = "含执行概况、计划目标、各步骤状态与工具调用明细")

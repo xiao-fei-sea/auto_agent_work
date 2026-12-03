@@ -26,6 +26,7 @@ import com.office.ai.entity.AgentExecution;
 import com.office.ai.entity.AgentStep;
 import com.office.ai.mapper.AgentExecutionMapper;
 import com.office.ai.mapper.AgentStepMapper;
+import com.office.ai.mq.AgentMqProducer;
 import com.office.ai.planner.AgentPlan;
 import com.office.ai.planner.AgentStepPlan;
 import com.office.ai.planner.DagUtils;
@@ -41,13 +42,18 @@ import com.office.system.service.SysUserService;
 import jakarta.annotation.Resource;
 
 /**
- * 多 Agent 编排器（W4.4.3）。
+ * 多 Agent 编排器（W4.4.3 / W5.2.1）。
  *
- * <p>主流程：创建执行记录 → Planner 生成计划 → 计划校验 → 计划与步骤落库 →
- * 按 DAG 逐轮派发可执行步骤（无依赖关系的步骤并行）→ 汇总最终结果与计数。</p>
+ * <p>提交阶段只创建执行记录并投递计划消息，接口立即返回 PENDING；
+ * 后续由消息驱动分两阶段推进：</p>
+ * <ol>
+ *   <li>计划阶段 {@link #planExecution(Long)}：Planner 生成计划 → 校验 → 计划与步骤落库 → 投递执行消息；</li>
+ *   <li>执行阶段 {@link #executeRound(Long)}：每轮执行当前就绪步骤（无依赖步骤并行），
+ *       仍有待执行步骤则自驱动投递下一条执行消息，直至全部终结或进入等待确认。</li>
+ * </ol>
  *
- * <p>步骤执行前以发起人身份绑定安全上下文，保证异步线程中的业务 Service
- * 取到可信身份；本版本为同步执行，异步消息驱动见第 5 周。</p>
+ * <p>状态与输出全部落库，因此每一轮都可从数据库重建上下文（变量由前序步骤输出回填），
+ * 消息重复投递时按步骤状态幂等跳过。步骤执行前以发起人身份绑定安全上下文。</p>
  */
 @Component
 public class Coordinator {
@@ -74,11 +80,14 @@ public class Coordinator {
     @Resource
     private SysUserService sysUserService;
 
+    @Resource
+    private AgentMqProducer agentMqProducer;
+
     @Resource(name = "agentExecutorPool")
     private ThreadPoolTaskExecutor agentExecutorPool;
 
     /**
-     * 提交并同步执行一次需求。
+     * 提交一次需求：落库 PENDING 后投递计划消息，立即返回。
      *
      * @param loginUser   发起人（来自可信认证上下文）
      * @param userRequest 用户原始需求
@@ -86,30 +95,51 @@ public class Coordinator {
      */
     public ExecutionSubmitVO submit(LoginUser loginUser, String userRequest, Long sessionId) {
         AgentExecution execution = createExecution(loginUser, userRequest, sessionId);
-        try {
-            AgentPlan plan = planValidator.validate(plannerAgent.plan(userRequest));
-            savePlan(execution.getId(), plan);
-            run(execution.getId());
-        } catch (BusinessException e) {
-            failExecution(execution.getId(), e.getMessage());
-            throw e;
-        } catch (Exception e) {
-            log.error("执行 {} 异常终止", execution.getId(), e);
-            failExecution(execution.getId(), "执行异常：" + e.getMessage());
-            throw new BusinessException(ResultCode.SERVER_ERROR, "任务执行失败：" + e.getMessage());
-        }
-        return toSubmitVO(executionMapper.selectById(execution.getId()));
+        agentMqProducer.publishPlan(execution.getId());
+        log.info("执行 {} 已提交，等待异步规划", execution.getId());
+        return toSubmitVO(execution);
     }
 
     /**
-     * 执行已落库的计划：按 DAG 逐轮派发，直到没有可执行步骤。
+     * 计划阶段：生成、校验并落库执行计划，成功后投递执行消息。
      *
-     * @param executionId 执行主表 ID
+     * <p>重复消息幂等：执行已不处于 PENDING 时直接返回。</p>
      */
-    public void run(Long executionId) {
+    public void planExecution(Long executionId) {
         AgentExecution execution = executionMapper.selectById(executionId);
         if (execution == null) {
             throw new BusinessException(ResultCode.NOT_FOUND, "执行记录不存在：" + executionId);
+        }
+        if (!ExecutionStatus.PENDING.name().equals(execution.getStatus())) {
+            log.info("执行 {} 当前状态为 {}，跳过重复规划", executionId, execution.getStatus());
+            return;
+        }
+        AgentPlan plan;
+        try {
+            plan = planValidator.validate(plannerAgent.plan(execution.getUserRequest()));
+            savePlan(executionId, plan);
+        } catch (BusinessException e) {
+            failExecution(executionId, e.getMessage());
+            throw e;
+        }
+        agentMqProducer.publishExecute(executionId);
+        log.info("执行 {} 计划已生成，共 {} 个步骤", executionId, plan.getSteps().size());
+    }
+
+    /**
+     * 执行阶段：执行当前一轮就绪步骤，仍有待执行步骤则自驱动下一轮，否则收尾。
+     *
+     * <p>重复消息幂等：执行已处于终态或等待确认时直接返回；已成功步骤不再重复执行。</p>
+     */
+    public void executeRound(Long executionId) {
+        AgentExecution execution = executionMapper.selectById(executionId);
+        if (execution == null) {
+            throw new BusinessException(ResultCode.NOT_FOUND, "执行记录不存在：" + executionId);
+        }
+        ExecutionStatus current = ExecutionStatus.of(execution.getStatus());
+        if (current == null || current.isTerminal() || current == ExecutionStatus.WAITING_CONFIRM) {
+            log.info("执行 {} 当前状态为 {}，跳过本轮调度", executionId, execution.getStatus());
+            return;
         }
         AgentPlan plan = JsonUtils.fromJson(execution.getExecutionPlan(), AgentPlan.class);
         if (plan == null || plan.getSteps() == null || plan.getSteps().isEmpty()) {
@@ -127,36 +157,30 @@ public class Coordinator {
         for (AgentStep step : stepMapper.selectByExecution(executionId)) {
             stepIndex.put(step.getStepCode(), step);
         }
-        ConcurrentMap<String, ExecutionStatus> statuses = new ConcurrentHashMap<>();
-        for (AgentStepPlan step : plan.getSteps()) {
-            statuses.put(step.getStepId(), ExecutionStatus.PENDING);
-        }
-        ConcurrentMap<String, Object> variables = new ConcurrentHashMap<>();
+        ConcurrentMap<String, ExecutionStatus> statuses = new ConcurrentHashMap<>(statusesOf(plan, stepIndex));
+        ConcurrentMap<String, Object> variables = new ConcurrentHashMap<>(variablesOf(stepIndex));
 
-        while (true) {
-            skipBlockedSteps(plan, statuses, stepIndex);
-            List<AgentStepPlan> ready = DagUtils.readySteps(plan.getSteps(), statuses);
-            if (ready.isEmpty()) {
-                break;
-            }
-            List<CompletableFuture<Void>> futures = new ArrayList<>();
-            for (AgentStepPlan step : ready) {
-                futures.add(CompletableFuture.runAsync(() -> {
-                    AgentStep entity = stepIndex.get(step.getStepId());
-                    if (entity == null) {
-                        log.error("执行 {} 缺少步骤记录：{}", executionId, step.getStepId());
-                        statuses.put(step.getStepId(), ExecutionStatus.FAILED);
-                        return;
-                    }
-                    executeStep(execution, step, entity, loginUser, statuses, variables);
-                }, agentExecutorPool));
-            }
-            CompletableFuture.allOf(futures.toArray(new CompletableFuture[0])).join();
+        skipBlockedSteps(plan, statuses, stepIndex);
+        List<AgentStepPlan> ready = DagUtils.readySteps(plan.getSteps(), statuses);
+        if (ready.isEmpty()) {
+            advanceOrFinish(executionId, plan, statuses);
+            return;
         }
 
-        ExecutionStatus finalStatus = aggregateStatus(statuses);
-        finishExecution(executionId, finalStatus, buildFinalResult(plan, finalStatus, executionId));
-        log.info("执行 {} 结束，最终状态 {}", executionId, finalStatus);
+        List<CompletableFuture<Void>> futures = new ArrayList<>();
+        for (AgentStepPlan step : ready) {
+            futures.add(CompletableFuture.runAsync(() -> {
+                AgentStep entity = stepIndex.get(step.getStepId());
+                if (entity == null) {
+                    log.error("执行 {} 缺少步骤记录：{}", executionId, step.getStepId());
+                    statuses.put(step.getStepId(), ExecutionStatus.FAILED);
+                    return;
+                }
+                executeStep(execution, step, entity, loginUser, statuses, variables);
+            }, agentExecutorPool));
+        }
+        CompletableFuture.allOf(futures.toArray(new CompletableFuture[0])).join();
+        advanceOrFinish(executionId, plan, statuses);
     }
 
     // ---------------- 执行记录与计划落库 ----------------
@@ -193,6 +217,32 @@ public class Coordinator {
     }
 
     // ---------------- 步骤调度 ----------------
+
+    /** 从数据库重建步骤状态：计划步骤缺省 PENDING，未入库步骤同样视为 PENDING */
+    private Map<String, ExecutionStatus> statusesOf(AgentPlan plan, Map<String, AgentStep> stepIndex) {
+        Map<String, ExecutionStatus> statuses = new LinkedHashMap<>();
+        for (AgentStepPlan planStep : plan.getSteps()) {
+            AgentStep entity = stepIndex.get(planStep.getStepId());
+            ExecutionStatus status = entity == null ? ExecutionStatus.PENDING : ExecutionStatus.of(entity.getStatus());
+            statuses.put(planStep.getStepId(), status == null ? ExecutionStatus.PENDING : status);
+        }
+        return statuses;
+    }
+
+    /** 从数据库重建步骤间变量：取已成功步骤输出的 data，键为步骤编码 */
+    private Map<String, Object> variablesOf(Map<String, AgentStep> stepIndex) {
+        Map<String, Object> variables = new LinkedHashMap<>();
+        for (AgentStep step : stepIndex.values()) {
+            if (!ExecutionStatus.SUCCESS.name().equals(step.getStatus())) {
+                continue;
+            }
+            Object data = JsonUtils.toMap(step.getOutputData()).get("data");
+            if (data instanceof Map<?, ?> map) {
+                variables.put(step.getStepCode(), JsonUtils.toMap(JsonUtils.toJson(map)));
+            }
+        }
+        return variables;
+    }
 
     /** 上游失败/跳过的待执行步骤直接置 SKIPPED，并递归传播到下游 */
     private void skipBlockedSteps(AgentPlan plan, ConcurrentMap<String, ExecutionStatus> statuses,
@@ -249,6 +299,28 @@ public class Coordinator {
         }
     }
 
+    /** 本轮结束后判断：等待确认则暂停，仍有待执行步骤则投递下一轮，否则汇总收尾 */
+    private void advanceOrFinish(Long executionId, AgentPlan plan, Map<String, ExecutionStatus> statuses) {
+        boolean pending = false;
+        boolean waiting = false;
+        for (ExecutionStatus status : statuses.values()) {
+            pending = pending || status == ExecutionStatus.PENDING;
+            waiting = waiting || status == ExecutionStatus.WAITING_CONFIRM;
+        }
+        if (waiting) {
+            finishExecution(executionId, ExecutionStatus.WAITING_CONFIRM,
+                    buildFinalResult(plan, ExecutionStatus.WAITING_CONFIRM, executionId));
+            return;
+        }
+        if (pending) {
+            agentMqProducer.publishExecute(executionId);
+            return;
+        }
+        ExecutionStatus finalStatus = aggregateStatus(statuses);
+        finishExecution(executionId, finalStatus, buildFinalResult(plan, finalStatus, executionId));
+        log.info("执行 {} 结束，最终状态 {}", executionId, finalStatus);
+    }
+
     /** 状态机校验后更新步骤状态（仅改内存实体，落库由调用方完成） */
     private void changeStepStatus(AgentStep entity, ExecutionStatus target) {
         AgentStateMachine.transit(entity.getStatus(), target.name());
@@ -287,21 +359,16 @@ public class Coordinator {
     }
 
     private ExecutionStatus aggregateStatus(Map<String, ExecutionStatus> statuses) {
-        boolean waiting = false;
         boolean failed = false;
         boolean cancelled = false;
         boolean allSuccess = true;
         for (ExecutionStatus status : statuses.values()) {
-            waiting = waiting || status == ExecutionStatus.WAITING_CONFIRM;
             failed = failed || status == ExecutionStatus.FAILED;
             cancelled = cancelled || status == ExecutionStatus.CANCELLED;
             allSuccess = allSuccess && status == ExecutionStatus.SUCCESS;
         }
         if (cancelled) {
             return ExecutionStatus.CANCELLED;
-        }
-        if (waiting) {
-            return ExecutionStatus.WAITING_CONFIRM;
         }
         if (failed) {
             return ExecutionStatus.FAILED;
