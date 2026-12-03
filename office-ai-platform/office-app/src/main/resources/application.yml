@@ -34,6 +34,18 @@ app:
   # 本地文件存储目录（W2.4），生产建议挂载独立数据盘或切换对象存储
   file:
     upload-dir: ${FILE_UPLOAD_DIR:./uploads}
+  # AI 模型服务（W3.1.2）：兼容 OpenAI API，密钥仅从环境变量读取，禁止写入仓库
+  # 未配置 AI_API_KEY 时自动使用本地规则引擎（离线模式），保证链路可演示
+  ai:
+    enabled: ${AI_ENABLED:false}
+    base-url: ${AI_BASE_URL:https://api.openai.com/v1}
+    api-key: ${AI_API_KEY:}
+    model: ${AI_MODEL:gpt-4o-mini}
+    temperature: 0.2
+    max-tokens: ${AI_MAX_TOKENS:2000}
+    connect-timeout-ms: 5000
+    read-timeout-ms: 60000
+    max-retries: 2
 
 # Knife4j 接口文档（W1.1.5）
 # 生产环境通过 application-prod.yml 覆盖：knife4j.enable=false
