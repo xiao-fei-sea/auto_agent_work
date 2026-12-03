@@ -207,6 +207,16 @@ public class Coordinator {
         advanceOrFinish(executionId, plan, statuses);
     }
 
+    /**
+     * 消息重试耗尽后的兜底（W5.4.1）：把执行置为 FAILED 并记录错误原因。
+     *
+     * <p>由消费者在消息投递次数超过上限时调用，避免执行记录永久停留在 RUNNING。</p>
+     */
+    public void markFailed(Long executionId, String reason) {
+        log.error("执行 {} 因消息重试耗尽置为失败：{}", executionId, reason);
+        failExecution(executionId, reason);
+    }
+
     // ---------------- 执行记录与计划落库 ----------------
 
     private AgentExecution createExecution(LoginUser loginUser, String userRequest, Long sessionId) {

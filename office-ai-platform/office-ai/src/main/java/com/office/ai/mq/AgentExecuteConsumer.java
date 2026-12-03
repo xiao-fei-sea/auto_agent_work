@@ -83,6 +83,10 @@ public class AgentExecuteConsumer {
         } catch (Exception e) {
             if (ackSupport.isDatabaseUnavailable(e)) {
                 ackSupport.requeue(channel, deliveryTag, message, "数据库不可用：" + e.getMessage());
+            } else if (message.getAttempt() + 1 >= MqAckSupport.MAX_ATTEMPTS) {
+                // 重试次数耗尽：执行置 FAILED 后进死信，避免记录长期停留在 RUNNING（W5.4.1）
+                coordinator.markFailed(message.getExecutionId(), "执行消息重试次数已用尽：" + e.getMessage());
+                ackSupport.deadLetter(channel, deliveryTag, message, e.getMessage());
             } else {
                 ackSupport.retry(channel, deliveryTag, message, e.getMessage());
             }
