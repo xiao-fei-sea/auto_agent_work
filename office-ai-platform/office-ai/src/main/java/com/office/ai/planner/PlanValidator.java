@@ -13,8 +13,11 @@ import org.springframework.util.StringUtils;
 
 import com.office.ai.agent.ActionType;
 import com.office.ai.agent.AgentType;
+import com.office.ai.tool.ToolRegistry;
 import com.office.common.exception.BusinessException;
 import com.office.common.result.ResultCode;
+
+import jakarta.annotation.Resource;
 
 /**
  * 计划校验器（W4.2.5）。
@@ -28,6 +31,10 @@ public class PlanValidator {
 
     /** 单次执行最大步骤数 */
     public static final int MAX_STEPS = 20;
+
+    /** 工具注册表：用于工具级敏感标记识别（W5.5.2），单元测试直接 new 时允许为空 */
+    @Resource
+    private ToolRegistry toolRegistry;
 
     /** 各动作的必填参数 */
     private static final Map<ActionType, Set<String>> REQUIRED_PARAMS = Map.of(
@@ -93,8 +100,11 @@ public class PlanValidator {
                         "动作 " + action.name() + " 不属于 Agent[" + agentType.name() + "]");
             }
 
-            // 规则 7：敏感动作强制需要确认，不信任模型输出
-            if (action.isSensitive()) {
+            // 规则 7：敏感动作强制需要确认，不信任模型输出。
+            // 双通道识别（W5.5.2）：动作枚举标记 + 工具注册表标记，任一命中即需确认
+            boolean sensitiveByTool = StringUtils.hasText(action.getToolName())
+                    && toolRegistry != null && toolRegistry.isSensitive(action.getToolName());
+            if (action.isSensitive() || sensitiveByTool) {
                 step.setNeedConfirm(true);
             }
             validateParams(step, action);
