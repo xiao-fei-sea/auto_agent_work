@@ -1,15 +1,74 @@
 import { createRouter, createWebHistory } from 'vue-router'
 
-// 路由骨架：登录页与主布局在 W1.4（第 5 天）补充，见《05-开发计划》
+import { flattenMenu } from './menu'
+import { useUserStore } from '../stores/user'
+
+const login = () => import('../views/login/Index.vue')
+const register = () => import('../views/register/Index.vue')
+const layout = () => import('../layout/MainLayout.vue')
+const dashboard = () => import('../views/home/Index.vue')
+const placeholder = () => import('../views/placeholder/Index.vue')
+
+// 由菜单树自动生成业务占位路由（W1.4.3），后续按开发计划逐页替换组件
+const businessRoutes = flattenMenu()
+  .filter((item) => item.path !== '/dashboard')
+  .map((item) => ({
+    path: item.path,
+    component: placeholder,
+    meta: { title: item.title, permission: item.permission }
+  }))
+
 const router = createRouter({
   history: createWebHistory(),
   routes: [
+    { path: '/login', name: 'login', component: login, meta: { public: true, title: '登录' } },
+    { path: '/register', name: 'register', component: register, meta: { public: true, title: '注册' } },
     {
       path: '/',
-      name: 'home',
-      component: () => import('../views/home/Index.vue')
-    }
+      component: layout,
+      redirect: '/dashboard',
+      children: [
+        { path: 'dashboard', name: 'dashboard', component: dashboard, meta: { title: '工作台' } },
+        ...businessRoutes
+      ]
+    },
+    { path: '/:pathMatch(.*)*', redirect: '/' }
   ]
+})
+
+/**
+ * 路由守卫（W1.4.3）：
+ * 1. 白名单（登录页）外未登录一律重定向 /login 并带回跳地址；
+ * 2. 已登录访问登录页回首页；
+ * 3. 首次进入拉取用户信息（刷新恢复会话）；
+ * 4. 按权限点拦截无权访问的路由。
+ */
+router.beforeEach(async (to) => {
+  const userStore = useUserStore()
+
+  if (to.meta.public) {
+    return userStore.token ? { path: '/dashboard' } : true
+  }
+
+  if (!userStore.token) {
+    return { path: '/login', query: { redirect: to.fullPath } }
+  }
+
+  if (!userStore.userInfo) {
+    try {
+      await userStore.fetchUserInfo()
+    } catch (e) {
+      // Token 失效：request 拦截器已处理 401 跳转，这里兜底清态
+      userStore.logout()
+      return { path: '/login', query: { redirect: to.fullPath } }
+    }
+  }
+
+  if (to.meta.permission && !userStore.hasPermission(to.meta.permission)) {
+    return { path: '/dashboard' }
+  }
+
+  return true
 })
 
 export default router

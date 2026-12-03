@@ -1,7 +1,7 @@
 <template>
   <div class="home">
-    <h1>智能办公协同平台</h1>
-    <p>前端骨架已就绪（W1.1.2）</p>
+    <h1>办公工作台</h1>
+    <p>欢迎回来，{{ userStore.displayName || '用户' }}。工作台统计将在 W2.5.1 接入。</p>
     <el-button type="primary" @click="fetchHello">冒烟测试 /api/hello</el-button>
     <p v-if="result" class="result">{{ result }}</p>
   </div>
@@ -10,7 +10,9 @@
 <script setup>
 import { ref } from 'vue'
 import request from '../../api/request'
+import { useUserStore } from '../../stores/user'
 
+const userStore = useUserStore()
 const result = ref('')
 
 async function fetchHello() {
@@ -25,7 +27,7 @@ async function fetchHello() {
 
 <style scoped>
 .home {
-  padding: 40px;
+  padding: 24px;
   font-family: sans-serif;
 }
 .result {
