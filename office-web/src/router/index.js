@@ -22,6 +22,8 @@ const agentChatPage = () => import('../views/ai/chat/Index.vue')
 // W6.1.4 审批三页复用同一组件，通过 meta.approvalTab 区分初始页签
 const approvalPage = () => import('../views/approval/Index.vue')
 const workflowPage = () => import('../views/system/workflow/Index.vue')
+// W6.3.3 Agent 执行中心列表
+const agentCenterPage = () => import('../views/ai/center/Index.vue')
 
 const implementedPages = {
   '/system/user': systemUser,
@@ -35,6 +37,7 @@ const implementedPages = {
   '/team/workload': workloadPage,
   '/ai/chat': agentChatPage,
   '/ai/create': agentChatPage,
+  '/ai/center': agentCenterPage,
   '/approval/mine': approvalPage,
   '/approval/todo': approvalPage,
   '/approval/record': approvalPage,
@@ -120,6 +123,11 @@ const implementedRoutes = [
     path: '/approval/record',
     component: approvalPage,
     meta: { title: '审批记录', permission: 'approval:list', approvalTab: 'record' }
+  },
+  {
+    path: '/ai/center',
+    component: agentCenterPage,
+    meta: { title: 'Agent 执行中心', permission: 'agent:execute' }
   },
   {
     path: '/system/workflow',
