@@ -26,6 +26,8 @@ const workflowPage = () => import('../views/system/workflow/Index.vue')
 const agentCenterPage = () => import('../views/ai/center/Index.vue')
 // W6.3.4 执行详情监控面板
 const agentCenterDetailPage = () => import('../views/ai/center/Detail.vue')
+// W6.3.5 执行历史
+const agentHistoryPage = () => import('../views/ai/history/Index.vue')
 
 const implementedPages = {
   '/system/user': systemUser,
@@ -40,6 +42,7 @@ const implementedPages = {
   '/ai/chat': agentChatPage,
   '/ai/create': agentChatPage,
   '/ai/center': agentCenterPage,
+  '/ai/history': agentHistoryPage,
   '/approval/mine': approvalPage,
   '/approval/todo': approvalPage,
   '/approval/record': approvalPage,
@@ -135,6 +138,11 @@ const implementedRoutes = [
     path: '/ai/center/:id',
     component: agentCenterDetailPage,
     meta: { title: '执行详情', permission: 'agent:execute' }
+  },
+  {
+    path: '/ai/history',
+    component: agentHistoryPage,
+    meta: { title: '执行历史', permission: 'agent:execute' }
   },
   {
     path: '/system/workflow',
