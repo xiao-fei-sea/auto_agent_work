@@ -122,6 +122,12 @@ public class OfflineAssistant {
             if (isSendNotification(text)) {
                 return sendNotification(text, context);
             }
+            if (isSubmitApproval(text)) {
+                return submitApproval(text, context);
+            }
+            if (isQueryApproval(text)) {
+                return queryApproval(context);
+            }
             if (containsAny(text, "审批", "请假", "报销", "申请")) {
                 return approvalHint();
             }
@@ -505,8 +511,57 @@ public class OfflineAssistant {
     }
 
     private String approvalHint() {
-        return "审批相关能力将在接入流程引擎后开放（第 6 周）。"
-                + "当前可先在「审批中心」查看待办，或在「任务管理」中创建并跟踪任务。";
+        return "我可以帮你提交审批申请（任务 / 请假 / 文件发布），例如「提交请假申请 明天到后天 家中有事」；"
+                + "审批通过或驳回需要由审批人在「待我审批」中人工处理，我不能代替审批。";
+    }
+
+    // ---------------- 审批意图（W6.1.5） ----------------
+
+    private boolean isSubmitApproval(String text) {
+        return containsAny(text, "请假", "提交审批", "发起审批", "申请审批", "报销申请")
+                || (text.contains("申请") && containsAny(text, "提交", "发起", "请假"));
+    }
+
+    private boolean isQueryApproval(String text) {
+        return containsAny(text, "我的申请", "审批记录", "审批进度", "审批状态", "审批列表");
+    }
+
+    private String submitApproval(String text, ToolContext context) {
+        String processType = "TASK";
+        String title;
+        if (text.contains("请假")) {
+            processType = "LEAVE";
+            title = "请假申请";
+        } else if (text.contains("文件") || text.contains("发布")) {
+            processType = "FILE_PUBLISH";
+            title = "文件发布申请";
+        } else {
+            title = text.length() > 30 ? text.substring(0, 30) : text;
+        }
+        Map<String, Object> args = new LinkedHashMap<>();
+        args.put("processType", processType);
+        args.put("title", title);
+        args.put("content", text);
+        Map<String, Object> result = toolRegistry.execute("CHAT", context, "submitApproval", args);
+        return String.valueOf(result.getOrDefault("message", "审批申请已提交"));
+    }
+
+    private String queryApproval(ToolContext context) {
+        Map<String, Object> args = new LinkedHashMap<>();
+        args.put("pageSize", 5);
+        Map<String, Object> result = toolRegistry.execute("CHAT", context, "queryMyApprovals", args);
+        Object items = result.get("approvals");
+        if (items instanceof List<?> list && !list.isEmpty()) {
+            StringBuilder builder = new StringBuilder("你的审批申请：");
+            for (Object item : list) {
+                if (item instanceof Map<?, ?> map) {
+                    builder.append("\n- ").append(map.get("approvalNo")).append("｜")
+                            .append(map.get("title")).append("｜状态 ").append(map.get("status"));
+                }
+            }
+            return builder.toString();
+        }
+        return String.valueOf(result.getOrDefault("message", "暂无审批申请"));
     }
 
     // ---------------- 工具方法 ----------------
