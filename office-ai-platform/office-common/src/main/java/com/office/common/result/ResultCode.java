@@ -31,7 +31,8 @@ public enum ResultCode {
     CONFIRM_REQUIRED(2005, "敏感操作需人工确认"),
     EXEC_CANCELLED(2006, "执行已取消"),
     AI_UNAVAILABLE(2007, "AI 模型服务不可用"),
-    MODEL_OUTPUT_INVALID(2008, "模型输出格式非法");
+    MODEL_OUTPUT_INVALID(2008, "模型输出格式非法"),
+    CONFIRM_HANDLED(2009, "确认记录已被处理");
 
     private final int code;
 

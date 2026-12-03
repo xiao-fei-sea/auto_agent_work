@@ -7,6 +7,7 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.stream.Collectors;
 
 import org.aspectj.lang.ProceedingJoinPoint;
 import org.aspectj.lang.annotation.Around;
@@ -136,8 +137,27 @@ public class OperationLogAspect {
             return null;
         }
         String path = request.getRequestURI();
-        String query = request.getQueryString();
+        String query = maskQuery(request.getQueryString());
         return request.getMethod() + " " + (query == null ? path : path + "?" + query);
+    }
+
+    /**
+     * URL 查询串脱敏：token 等敏感参数可能出现在查询串中，按字段名整体遮蔽。
+     */
+    private String maskQuery(String query) {
+        if (query == null || query.isBlank()) {
+            return null;
+        }
+        return Arrays.stream(query.split("&"))
+                .map(item -> {
+                    int index = item.indexOf('=');
+                    if (index <= 0) {
+                        return item;
+                    }
+                    String key = item.substring(0, index);
+                    return SENSITIVE_KEYS.contains(key.toLowerCase(Locale.ROOT)) ? key + "=******" : item;
+                })
+                .collect(Collectors.joining("&"));
     }
 
     private String currentIp() {

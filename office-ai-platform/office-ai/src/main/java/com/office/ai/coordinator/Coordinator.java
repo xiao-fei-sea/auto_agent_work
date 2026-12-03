@@ -607,7 +607,7 @@ public class Coordinator {
         }
         String targetStatus = confirmed ? ConfirmationService.STATUS_CONFIRMED : ConfirmationService.STATUS_REJECTED;
         if (!confirmationService.handle(confirmation.getId(), targetStatus, loginUser.getId(), remark)) {
-            throw new BusinessException(ResultCode.PLAN_INVALID, "该确认记录已被处理，请刷新后重试");
+            throw new BusinessException(ResultCode.CONFIRM_HANDLED, "该确认记录已被处理，请刷新后重试");
         }
         AgentStep step = stepMapper.selectById(confirmation.getStepId());
         if (step == null) {
