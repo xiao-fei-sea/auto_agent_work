@@ -47,7 +47,8 @@ export const menuTree = [
       { title: '角色权限', path: '/system/role', permission: 'role:list' },
       { title: '工作流配置', path: '/system/workflow', permission: 'config:list' },
       { title: 'Agent 配置', path: '/system/agent-config', permission: 'agent:config' },
-      { title: '数据统计', path: '/system/stats', permission: 'stats:view' }
+      { title: '数据统计', path: '/system/stats', permission: 'stats:view' },
+      { title: '操作日志', path: '/system/log', permission: 'log:list' }
     ]
   }
 ]
