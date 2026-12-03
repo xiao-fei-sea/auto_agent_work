@@ -11,6 +11,7 @@ import org.springframework.util.StringUtils;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.office.common.annotation.OperationLog;
 import com.office.common.exception.BusinessException;
 import com.office.common.result.PageResult;
 import com.office.common.result.ResultCode;
@@ -78,6 +79,7 @@ public class SysRoleServiceImpl implements SysRoleService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    @OperationLog(module = "角色管理", operation = "新增角色")
     public void create(RoleDTO dto) {
         checkRoleCode(null, dto.getRoleCode());
 
@@ -94,6 +96,7 @@ public class SysRoleServiceImpl implements SysRoleService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    @OperationLog(module = "角色管理", operation = "修改角色")
     public void update(RoleDTO dto) {
         if (dto.getId() == null) {
             throw new BusinessException(ResultCode.BAD_REQUEST, "角色 ID 不能为空");
@@ -121,6 +124,7 @@ public class SysRoleServiceImpl implements SysRoleService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    @OperationLog(module = "角色管理", operation = "删除角色")
     public void delete(Long roleId) {
         if (roleId == null) {
             throw new BusinessException(ResultCode.BAD_REQUEST, "角色 ID 不能为空");

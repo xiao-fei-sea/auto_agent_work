@@ -15,6 +15,7 @@ import org.springframework.util.StringUtils;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.office.common.annotation.OperationLog;
 import com.office.common.exception.BusinessException;
 import com.office.common.result.PageResult;
 import com.office.common.result.ResultCode;
@@ -164,6 +165,7 @@ public class SysUserServiceImpl implements SysUserService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    @OperationLog(module = "用户管理", operation = "新增用户")
     public void create(UserDTO dto) {
         if (!StringUtils.hasText(dto.getPassword())) {
             throw new BusinessException(ResultCode.BAD_REQUEST, "密码不能为空");
@@ -190,6 +192,7 @@ public class SysUserServiceImpl implements SysUserService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    @OperationLog(module = "用户管理", operation = "修改用户")
     public void update(UserDTO dto) {
         if (dto.getId() == null) {
             throw new BusinessException(ResultCode.BAD_REQUEST, "用户 ID 不能为空");
@@ -234,6 +237,7 @@ public class SysUserServiceImpl implements SysUserService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    @OperationLog(module = "用户管理", operation = "删除用户")
     public void delete(Long id) {
         if (id == null) {
             throw new BusinessException(ResultCode.BAD_REQUEST, "用户 ID 不能为空");

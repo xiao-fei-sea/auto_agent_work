@@ -11,6 +11,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.office.common.annotation.OperationLog;
 import com.office.common.exception.BusinessException;
 import com.office.common.result.ResultCode;
 import com.office.system.dto.DeptDTO;
@@ -81,6 +82,7 @@ public class SysDeptServiceImpl implements SysDeptService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    @OperationLog(module = "部门管理", operation = "新增部门")
     public void create(DeptDTO dto) {
         Long parentId = normalizeParentId(dto.getParentId());
         checkParent(parentId, null);
@@ -96,6 +98,7 @@ public class SysDeptServiceImpl implements SysDeptService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    @OperationLog(module = "部门管理", operation = "修改部门")
     public void update(DeptDTO dto) {
         if (dto.getId() == null) {
             throw new BusinessException(ResultCode.BAD_REQUEST, "部门 ID 不能为空");
@@ -120,6 +123,7 @@ public class SysDeptServiceImpl implements SysDeptService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    @OperationLog(module = "部门管理", operation = "删除部门")
     public void delete(Long id) {
         if (id == null) {
             throw new BusinessException(ResultCode.BAD_REQUEST, "部门 ID 不能为空");

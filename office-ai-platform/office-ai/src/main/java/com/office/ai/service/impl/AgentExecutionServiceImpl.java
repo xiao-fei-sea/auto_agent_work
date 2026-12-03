@@ -33,6 +33,7 @@ import com.office.ai.vo.ExecutionItemVO;
 import com.office.ai.vo.ExecutionSubmitVO;
 import com.office.ai.vo.StepVO;
 import com.office.ai.vo.ToolCallVO;
+import com.office.common.annotation.OperationLog;
 import com.office.common.exception.BusinessException;
 import com.office.common.result.PageResult;
 import com.office.common.result.ResultCode;
@@ -71,6 +72,7 @@ public class AgentExecutionServiceImpl implements AgentExecutionService {
     private ExecutionStatusCache statusCache;
 
     @Override
+    @OperationLog(module = "Agent 执行", operation = "提交执行")
     public ExecutionSubmitVO submit(ExecuteDTO dto) {
         LoginUser loginUser = SecurityUtils.requireLogin();
         Long sessionId = dto.getSessionId();
@@ -148,6 +150,7 @@ public class AgentExecutionServiceImpl implements AgentExecutionService {
     }
 
     @Override
+    @OperationLog(module = "Agent 执行", operation = "人工确认")
     public ExecutionSubmitVO confirm(Long executionId, ConfirmDTO dto) {
         AgentExecution execution = requireVisible(executionId);
         LoginUser loginUser = SecurityUtils.requireLogin();
@@ -156,6 +159,7 @@ public class AgentExecutionServiceImpl implements AgentExecutionService {
     }
 
     @Override
+    @OperationLog(module = "Agent 执行", operation = "取消执行")
     public ExecutionSubmitVO cancel(Long executionId) {
         AgentExecution execution = requireVisible(executionId);
         LoginUser loginUser = SecurityUtils.requireLogin();

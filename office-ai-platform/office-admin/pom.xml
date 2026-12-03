@@ -20,5 +20,10 @@
             <artifactId>office-common</artifactId>
             <version>${project.version}</version>
         </dependency>
+        <!-- 操作日志切面所需 AOP 支持（W7.1.3），提供 aspectjweaver -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-aop</artifactId>
+        </dependency>
     </dependencies>
 </project>

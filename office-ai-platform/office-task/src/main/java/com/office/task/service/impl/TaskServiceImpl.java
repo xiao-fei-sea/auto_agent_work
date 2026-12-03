@@ -16,6 +16,7 @@ import org.springframework.util.StringUtils;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.office.common.annotation.OperationLog;
 import com.office.common.exception.BusinessException;
 import com.office.common.result.PageResult;
 import com.office.common.result.ResultCode;
@@ -123,6 +124,7 @@ public class TaskServiceImpl implements TaskService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    @OperationLog(module = "任务管理", operation = "创建任务")
     public TaskCreatedVO create(TaskDTO dto) {
         return createInternal(dto, SOURCE_MANUAL, null);
     }
@@ -138,6 +140,7 @@ public class TaskServiceImpl implements TaskService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    @OperationLog(module = "任务管理", operation = "更新任务")
     public void update(TaskDTO dto) {
         if (dto.getId() == null) {
             throw new BusinessException(ResultCode.BAD_REQUEST, "任务 ID 不能为空");
@@ -224,6 +227,7 @@ public class TaskServiceImpl implements TaskService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    @OperationLog(module = "任务管理", operation = "删除任务")
     public void delete(Long id) {
         TaskInfo task = requireTask(id);
         checkVisible(task);

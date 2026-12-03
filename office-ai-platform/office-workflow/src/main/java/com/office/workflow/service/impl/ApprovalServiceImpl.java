@@ -19,6 +19,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.office.common.annotation.OperationLog;
 import com.office.common.exception.BusinessException;
 import com.office.common.result.PageResult;
 import com.office.common.result.ResultCode;
@@ -78,6 +79,7 @@ public class ApprovalServiceImpl implements ApprovalService {
     private SysUserMapper userMapper;
 
     @Override
+    @OperationLog(module = "审批管理", operation = "提交审批")
     public ApprovalVO submit(ApprovalSubmitDTO dto) {
         LoginUser loginUser = SecurityUtils.requireLogin();
         String processKey = PROCESS_KEYS.get(dto.getProcessType());
@@ -147,11 +149,13 @@ public class ApprovalServiceImpl implements ApprovalService {
     }
 
     @Override
+    @OperationLog(module = "审批管理", operation = "通过审批")
     public ApprovalVO approve(Long id, ApprovalHandleDTO dto) {
         return handle(id, dto, true);
     }
 
     @Override
+    @OperationLog(module = "审批管理", operation = "驳回审批")
     public ApprovalVO reject(Long id, ApprovalHandleDTO dto) {
         return handle(id, dto, false);
     }
