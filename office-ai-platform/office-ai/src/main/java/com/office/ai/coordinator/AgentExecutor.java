@@ -14,6 +14,7 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.stereotype.Component;
 
 import com.office.ai.agent.AgentContext;
+import com.office.ai.agent.ActionType;
 import com.office.ai.agent.AgentRegistry;
 import com.office.ai.agent.AgentResult;
 import com.office.ai.agent.AgentStateMachine;
@@ -23,6 +24,7 @@ import com.office.ai.entity.AgentExecution;
 import com.office.ai.entity.AgentStep;
 import com.office.ai.mapper.AgentStepMapper;
 import com.office.ai.planner.AgentStepPlan;
+import com.office.ai.service.ConfirmationService;
 import com.office.ai.support.AgentSecurityContext;
 import com.office.ai.support.JsonUtils;
 import com.office.ai.tool.ToolContext;
@@ -64,6 +66,9 @@ public class AgentExecutor {
     @Resource
     private AiProperties aiProperties;
 
+    @Resource
+    private ConfirmationService confirmationService;
+
     @Resource(name = "agentStepExecutorPool")
     private ThreadPoolTaskExecutor agentStepExecutorPool;
 
@@ -94,6 +99,10 @@ public class AgentExecutor {
         }
 
         step.setStatus(current.getStatus());
+        if (planStep.isNeedConfirm()) {
+            // 敏感步骤不直接执行：写确认记录并挂起，等待发起人处理（W5.5.3）
+            return suspendForConfirm(execution, planStep, step);
+        }
         AgentContext context = buildContext(execution, planStep, step, loginUser, variables);
         AgentResult result = null;
         for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
@@ -113,8 +122,54 @@ public class AgentExecutor {
         return result;
     }
 
-    // ---------------- 超时与身份绑定 ----------------
+    /**
+     * 敏感步骤挂起（W5.5.3）：不调用工具，写 WAITING 确认记录，步骤置 WAITING_CONFIRM。
+     *
+     * <p>状态流转必须 PENDING → RUNNING → WAITING_CONFIRM，满足状态机约束；
+     * 确认记录不设自动执行，超时后仍保持待确认，由发起人显式确认或取消。</p>
+     */
+    private AgentResult suspendForConfirm(AgentExecution execution, AgentStepPlan planStep, AgentStep step) {
+        ActionType action = ActionType.of(planStep.getAction());
+        String confirmType = action != null && action.getConfirmType() != null && !action.getConfirmType().isBlank()
+                ? action.getConfirmType() : "SENSITIVE_ACTION";
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("needConfirm", true);
+        data.put("confirmType", confirmType);
+        data.put("params", planStep.getParams());
+        String message = "敏感操作需人工确认：" + planStep.getDescription();
 
+        AgentStateMachine.transit(step.getStatus(), ExecutionStatus.RUNNING.name());
+        if (stepMapper.casStatus(step.getId(), step.getStatus(), ExecutionStatus.RUNNING.name()) > 0) {
+            AgentStateMachine.transit(ExecutionStatus.RUNNING.name(), ExecutionStatus.WAITING_CONFIRM.name());
+            stepMapper.casStatus(step.getId(), ExecutionStatus.RUNNING.name(),
+                    ExecutionStatus.WAITING_CONFIRM.name());
+        }
+        step.setStatus(ExecutionStatus.WAITING_CONFIRM.name());
+        step.setStartTime(LocalDateTime.now());
+        step.setEndTime(LocalDateTime.now());
+        step.setOutputData(JsonUtils.toJson(Map.of(
+                "success", false,
+                "message", message,
+                "data", data)));
+        stepMapper.updateById(step);
+
+        confirmationService.createWaiting(execution, step, confirmType, buildConfirmContent(execution, planStep));
+        log.info("执行 {} 步骤 {} 进入人工确认（{}）", execution.getId(), planStep.getStepId(), confirmType);
+        return AgentResult.needConfirm(confirmType, message, data);
+    }
+
+    /** 确认内容：操作用户、原始需求与待执行参数 */
+    private String buildConfirmContent(AgentExecution execution, AgentStepPlan planStep) {
+        Map<String, Object> content = new LinkedHashMap<>();
+        content.put("userRequest", execution.getUserRequest());
+        content.put("description", planStep.getDescription());
+        content.put("agent", planStep.getAgent());
+        content.put("action", planStep.getAction());
+        content.put("params", planStep.getParams());
+        return JsonUtils.toJson(content);
+    }
+
+    // ---------------- 超时与身份绑定 ----------------
     private AgentResult invoke(AgentContext context, LoginUser loginUser, AgentStepPlan planStep) {
         long timeoutMs = stepTimeoutMs();
         Future<AgentResult> future = agentStepExecutorPool.submit(() -> AgentSecurityContext.callAs(loginUser,
