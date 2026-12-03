@@ -18,6 +18,25 @@ spring:
       password: ${REDIS_PASSWORD:Redis@123456}
       database: 0
 
+  # 异步执行链路（W5.1.2）：手动 ACK + 预取 5 条 + 发布确认，重试由延迟队列负责
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USER:office}
+    password: ${RABBITMQ_PASSWORD:Office@123456}
+    virtual-host: ${RABBITMQ_VHOST:/}
+    publisher-confirm-type: correlated
+    publisher-returns: true
+    listener:
+      simple:
+        acknowledge-mode: manual
+        prefetch: 5
+        concurrency: 2
+        max-concurrency: 4
+        # 业务重试走 agent.retry.queue，禁用容器级自动重试避免重复消费
+        retry:
+          enabled: false
+
 # 开发环境日志：打印 SQL 与业务调试信息
 logging:
   level:
