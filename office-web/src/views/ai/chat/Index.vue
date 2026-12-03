@@ -6,7 +6,7 @@
           <el-radio-button value="chat">对话</el-radio-button>
           <el-radio-button value="execute">执行任务</el-radio-button>
         </el-radio-group>
-        <span v-if="mode === 'execute'" class="mode-tip">执行任务能力将在第 4～6 周接入，当前请使用对话模式</span>
+        <span v-if="mode === 'execute'" class="mode-tip">执行任务：AI 拆解为多个步骤，进度实时推送</span>
         <div class="header-right">
           <el-tag v-if="offline" size="small" type="warning">离线规则引擎</el-tag>
           <span class="session-no">{{ currentSessionId ? `会话 #${currentSessionId}` : '新会话' }}</span>
@@ -54,7 +54,42 @@
 
         <section class="message-pane">
           <div ref="messageBox" class="message-list">
-            <div v-if="!messages.length" class="message-empty">
+            <!-- 执行模式：实时事件流（W6.2.4） -->
+            <div v-if="mode === 'execute'" class="exec-panel">
+              <div class="exec-head">
+                <span class="exec-title">执行任务</span>
+                <el-tag v-if="executionStatus" size="small" :type="statusTagType(executionStatus)">
+                  {{ statusText(executionStatus) }}
+                </el-tag>
+                <span v-if="executionId" class="exec-no">执行 #{{ executionId }}</span>
+                <el-button
+                  v-if="running"
+                  class="exec-cancel"
+                  size="small"
+                  type="danger"
+                  text
+                  @click="onCancelExecution"
+                >
+                  取消执行
+                </el-button>
+              </div>
+              <el-timeline v-if="events.length" class="exec-timeline">
+                <el-timeline-item
+                  v-for="(item, index) in events"
+                  :key="index"
+                  :timestamp="item.time"
+                  :type="timelineType(item)"
+                >
+                  <div class="evt-line">
+                    <el-tag size="small" :type="tagType(item.status)">{{ eventTypeText(item.eventType) }}</el-tag>
+                    <span class="evt-text">{{ item.text }}</span>
+                  </div>
+                </el-timeline-item>
+              </el-timeline>
+              <el-empty v-else description="输入需求后，AI 将拆解并逐步骤执行" :image-size="60" />
+            </div>
+
+            <div v-if="mode !== 'execute' && !messages.length" class="message-empty">
               <h3>智能办公助手</h3>
               <p>可以让我帮你创建任务、安排日程、搜索文件或发送通知。</p>
               <div class="examples">
@@ -71,7 +106,7 @@
             </div>
 
             <div
-              v-for="(item, index) in messages"
+              v-for="(item, index) in mode === 'execute' ? [] : messages"
               :key="item.id || index"
               class="message-row"
               :class="item.role === 'USER' ? 'from-user' : 'from-assistant'"
@@ -99,8 +134,10 @@
               resize="none"
               maxlength="2000"
               show-word-limit
-              :disabled="mode === 'execute'"
-              placeholder="输入你的需求，Enter 发送，Shift + Enter 换行"
+              :disabled="sending"
+              :placeholder="mode === 'execute'
+                ? '描述要完成的任务，例如：帮我创建任务 项目评审 负责人张三 本周五截止'
+                : '输入你的需求，Enter 发送，Shift + Enter 换行'"
               @keydown.enter="onEnter"
             />
             <div class="input-actions">
@@ -108,10 +145,10 @@
               <el-button
                 type="primary"
                 :loading="sending"
-                :disabled="mode === 'execute' || !draft.trim()"
+                :disabled="!draft.trim() || sending"
                 @click="onSend"
               >
-                发送
+                {{ mode === 'execute' ? '执行' : '发送' }}
               </el-button>
             </div>
           </div>
@@ -122,18 +159,22 @@
 </template>
 
 <script setup>
-import { nextTick, onMounted, ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
 import {
+  cancelExecution,
   chat,
   createSession,
   deleteSession,
+  executeTask,
+  executionStreamUrl,
   pageSessions,
   renameSession,
   sessionMessages
 } from '../../../api/agent'
+import { TOKEN_KEY } from '../../../api/request'
 
 const route = useRoute()
 
@@ -143,6 +184,9 @@ watch(
   () => route.meta.mode,
   (value) => {
     mode.value = value === 'execute' ? 'execute' : 'chat'
+    if (mode.value === 'chat') {
+      closeStream()
+    }
   }
 )
 
@@ -162,6 +206,62 @@ const draft = ref('')
 const sending = ref(false)
 const offline = ref(false)
 const messageBox = ref()
+
+// 执行模式状态（W6.2.4）：事件流与执行状态
+const events = ref([])
+const executionId = ref(null)
+const executionStatus = ref('')
+const running = ref(false)
+let eventSource = null
+
+const EVENT_TYPE_TEXT = {
+  'agent-plan': '计划',
+  'agent-step': '步骤',
+  'agent-tool': '工具',
+  'agent-confirm': '确认',
+  'agent-finish': '完成'
+}
+
+const STATUS_TEXT = {
+  PENDING: '待执行',
+  RUNNING: '执行中',
+  SUCCESS: '执行成功',
+  FAILED: '执行失败',
+  SKIPPED: '已跳过',
+  CANCELLED: '已取消',
+  WAITING_CONFIRM: '等待确认',
+  RETRYING: '重试中'
+}
+
+function eventTypeText(type) {
+  return EVENT_TYPE_TEXT[type] || type
+}
+
+function statusText(status) {
+  return STATUS_TEXT[status] || status
+}
+
+function tagType(status) {
+  if (status === 'SUCCESS') return 'success'
+  if (status === 'FAILED') return 'danger'
+  if (status === 'WAITING_CONFIRM' || status === 'RUNNING') return 'warning'
+  if (status === 'SKIPPED' || status === 'CANCELLED') return 'info'
+  return ''
+}
+
+function statusTagType(status) {
+  if (status === 'SUCCESS') return 'success'
+  if (status === 'FAILED') return 'danger'
+  if (status === 'CANCELLED') return 'info'
+  return 'warning'
+}
+
+function timelineType(item) {
+  if (item.status === 'SUCCESS') return 'success'
+  if (item.status === 'FAILED') return 'danger'
+  if (item.status === 'WAITING_CONFIRM') return 'warning'
+  return 'primary'
+}
 
 async function loadSessions() {
   try {
@@ -239,7 +339,11 @@ function onEnter(event) {
 
 async function onSend() {
   const text = draft.value.trim()
-  if (!text || sending.value || mode.value === 'execute') {
+  if (!text || sending.value) {
+    return
+  }
+  if (mode.value === 'execute') {
+    await startExecute(text)
     return
   }
   messages.value.push({ role: 'USER', content: text, createTime: nowText() })
@@ -271,6 +375,112 @@ async function scrollToBottom() {
     messageBox.value.scrollTop = messageBox.value.scrollHeight
   }
 }
+
+// ---------------- 执行模式：提交 + SSE 实时事件（W6.2.4） ----------------
+
+async function startExecute(text) {
+  closeStream()
+  events.value = []
+  executionStatus.value = 'PENDING'
+  executionId.value = null
+  running.value = true
+  sending.value = true
+  draft.value = ''
+  try {
+    const res = await executeTask({ userRequest: text, sessionId: currentSessionId.value })
+    executionId.value = res.data.executionId
+    events.value.push({
+      eventType: 'agent-submit',
+      status: res.data.status || 'PENDING',
+      text: `任务已提交，执行编号 ${res.data.executionNo}`,
+      time: nowText()
+    })
+    await scrollToBottom()
+    openStream()
+  } catch (e) {
+    running.value = false
+  } finally {
+    sending.value = false
+  }
+}
+
+function openStream() {
+  const token = localStorage.getItem(TOKEN_KEY)
+  eventSource = new EventSource(executionStreamUrl(executionId.value, token))
+  Object.keys(EVENT_TYPE_TEXT).forEach((type) => {
+    eventSource.addEventListener(type, (evt) => handleEvent(type, evt.data))
+  })
+  eventSource.onerror = () => {
+    // 服务端在结束事件后主动关闭连接，属正常情况
+    if (running.value) {
+      running.value = false
+      executionStatus.value = executionStatus.value || 'FAILED'
+    }
+    closeStream()
+  }
+}
+
+function handleEvent(type, raw) {
+  let data
+  try {
+    data = JSON.parse(raw)
+  } catch (e) {
+    return
+  }
+  const text = buildEventText(type, data)
+  events.value.push({ eventType: type, status: data.status, text, time: nowText() })
+  scrollToBottom()
+  if (type === 'agent-finish') {
+    executionStatus.value = data.status
+    running.value = false
+    closeStream()
+  } else if (data.status === 'WAITING_CONFIRM') {
+    executionStatus.value = 'WAITING_CONFIRM'
+    running.value = false
+    closeStream()
+  } else if (data.status) {
+    executionStatus.value = 'RUNNING'
+  }
+}
+
+function buildEventText(type, data) {
+  if (type === 'agent-plan') {
+    return `${data.message}（目标：${data.extras?.goal || '-'}）`
+  }
+  if (type === 'agent-tool') {
+    return `${data.agentType || ''} 调用工具 ${data.extras?.toolName || ''}，状态 ${data.status}，耗时 ${data.extras?.duration || 0}ms`
+  }
+  if (type === 'agent-finish') {
+    const extras = data.extras || {}
+    return `${data.message}（步骤 ${extras.successSteps}/${extras.totalSteps} 成功，耗时 ${extras.duration || 0}ms）`
+  }
+  return `${data.agentType || ''} ${data.stepId || ''} ${data.status || ''}：${data.message || ''}`
+}
+
+async function onCancelExecution() {
+  if (!executionId.value) {
+    return
+  }
+  try {
+    await cancelExecution(executionId.value)
+    executionStatus.value = 'CANCELLED'
+    running.value = false
+    events.value.push({ eventType: 'agent-finish', status: 'CANCELLED', text: '已取消执行', time: nowText() })
+    closeStream()
+    ElMessage.success('已取消执行')
+  } catch (e) {
+    // 请求拦截器已提示
+  }
+}
+
+function closeStream() {
+  if (eventSource) {
+    eventSource.close()
+    eventSource = null
+  }
+}
+
+onBeforeUnmount(closeStream)
 
 function nowText() {
   return new Date().toLocaleTimeString('zh-CN', { hour12: false })
@@ -510,5 +720,51 @@ onMounted(async () => {
 .input-tip {
   font-size: 12px;
   color: #909399;
+}
+
+.exec-panel {
+  max-width: 760px;
+  margin: 0 auto;
+}
+
+.exec-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px dashed #e4e7ed;
+}
+
+.exec-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #303133;
+}
+
+.exec-no {
+  font-size: 12px;
+  color: #909399;
+}
+
+.exec-cancel {
+  margin-left: auto;
+}
+
+.exec-timeline {
+  margin-top: 12px;
+  padding-left: 4px;
+}
+
+.evt-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.evt-text {
+  font-size: 13px;
+  color: #606266;
+  line-height: 1.6;
+  word-break: break-word;
 }
 </style>
