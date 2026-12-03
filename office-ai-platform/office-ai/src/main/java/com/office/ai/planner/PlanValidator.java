@@ -1,7 +1,6 @@
 package com.office.ai.planner;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -105,8 +104,10 @@ public class PlanValidator {
             }
         }
 
-        // 规则 5：无循环依赖
-        detectCycle(steps);
+        // 规则 5：无循环依赖（复用 DAG 工具，W4.4.1）
+        if (DagUtils.hasCycle(DagUtils.buildGraph(steps))) {
+            throw new BusinessException(ResultCode.CIRCULAR_DEPENDENCY, "步骤依赖形成循环");
+        }
 
         if (!StringUtils.hasText(plan.getGoal())) {
             plan.setGoal("执行用户需求");
@@ -161,40 +162,6 @@ public class PlanValidator {
                         "步骤 " + step.getStepId() + " 参数 " + name + " 应为数值：" + text);
             }
         }
-    }
-
-    /** 规则 5：深度优先染色检测循环依赖 */
-    private void detectCycle(List<AgentStepPlan> steps) {
-        Map<String, List<String>> graph = new HashMap<>();
-        for (AgentStepPlan step : steps) {
-            graph.put(step.getStepId(), step.getDependsOn());
-        }
-        Map<String, Integer> colors = new HashMap<>();
-        for (AgentStepPlan step : steps) {
-            if (visit(step.getStepId(), graph, colors)) {
-                throw new BusinessException(ResultCode.CIRCULAR_DEPENDENCY,
-                        "步骤依赖形成循环，涉及步骤：" + step.getStepId());
-            }
-        }
-    }
-
-    /** 0 未访问 1 访问中 2 已完成；返回 true 表示发现环 */
-    private boolean visit(String node, Map<String, List<String>> graph, Map<String, Integer> colors) {
-        Integer color = colors.getOrDefault(node, 0);
-        if (color == 1) {
-            return true;
-        }
-        if (color == 2) {
-            return false;
-        }
-        colors.put(node, 1);
-        for (String next : graph.getOrDefault(node, List.of())) {
-            if (visit(next, graph, colors)) {
-                return true;
-            }
-        }
-        colors.put(node, 2);
-        return false;
     }
 
     /** 供测试与调用方查询某动作的必填参数 */
