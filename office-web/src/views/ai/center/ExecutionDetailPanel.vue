@@ -8,6 +8,11 @@
         </div>
         <div class="head-actions">
           <el-button size="small" @click="load">刷新</el-button>
+          <template v-if="canConfirm">
+            <el-button size="small" type="primary" @click="openConfirm(true)">确认继续</el-button>
+            <el-button size="small" type="danger" plain @click="openConfirm(false)">拒绝执行</el-button>
+          </template>
+          <el-button v-if="canCancel" size="small" type="danger" @click="handleCancel">取消执行</el-button>
         </div>
       </div>
 
@@ -98,13 +103,40 @@
         <el-table-column prop="message" label="结果" min-width="180" show-overflow-tooltip />
       </el-table>
     </template>
+
+    <!-- 人工确认（W6.3.6） -->
+    <el-dialog v-model="confirmVisible" :title="confirmApproved ? '确认继续执行' : '拒绝执行'" width="460px">
+      <el-alert
+        type="warning"
+        :closable="false"
+        show-icon
+        :title="confirmApproved ? '确认后该敏感步骤将继续执行' : '拒绝后该步骤与执行将被取消，下游步骤跳过'"
+        class="confirm-alert"
+      />
+      <el-form label-width="80px">
+        <el-form-item label="确认备注">
+          <el-input v-model="confirmRemark" type="textarea" :rows="3" maxlength="500" show-word-limit />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="confirmVisible = false">取消</el-button>
+        <el-button
+          :type="confirmApproved ? 'primary' : 'danger'"
+          :loading="confirming"
+          @click="submitConfirm"
+        >
+          {{ confirmApproved ? '确认执行' : '确认拒绝' }}
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup>
 import { computed, ref, watch } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
 
-import { executionDetail } from '../../../api/agent'
+import { cancelExecution, confirmExecution, executionDetail } from '../../../api/agent'
 
 const props = defineProps({
   executionId: {
@@ -112,6 +144,8 @@ const props = defineProps({
     default: null
   }
 })
+
+const emit = defineEmits(['updated'])
 
 const STATUS_TEXT = {
   PENDING: '待执行',
@@ -126,6 +160,13 @@ const STATUS_TEXT = {
 
 const detail = ref(null)
 const loading = ref(false)
+const confirmVisible = ref(false)
+const confirmApproved = ref(true)
+const confirmRemark = ref('')
+const confirming = ref(false)
+
+const canConfirm = computed(() => detail.value?.status === 'WAITING_CONFIRM')
+const canCancel = computed(() => ['PENDING', 'RUNNING', 'WAITING_CONFIRM'].includes(detail.value?.status))
 
 const agentSummary = computed(() => {
   const map = new Map()
@@ -203,6 +244,42 @@ async function load() {
     detail.value = null
   } finally {
     loading.value = false
+  }
+}
+
+function openConfirm(approved) {
+  confirmApproved.value = approved
+  confirmRemark.value = ''
+  confirmVisible.value = true
+}
+
+async function submitConfirm() {
+  confirming.value = true
+  try {
+    await confirmExecution(props.executionId, {
+      confirmed: confirmApproved.value,
+      remark: confirmRemark.value || undefined
+    })
+    ElMessage.success(confirmApproved.value ? '已确认，继续执行' : '已拒绝，执行取消')
+    confirmVisible.value = false
+    await load()
+    emit('updated')
+  } catch (e) {
+    // 请求拦截器已提示
+  } finally {
+    confirming.value = false
+  }
+}
+
+async function handleCancel() {
+  try {
+    await ElMessageBox.confirm('确定取消该执行吗？未执行步骤将置为跳过', '取消执行', { type: 'warning' })
+    await cancelExecution(props.executionId)
+    ElMessage.success('已取消执行')
+    await load()
+    emit('updated')
+  } catch (e) {
+    // 取消或请求失败
   }
 }
 
@@ -297,5 +374,9 @@ defineExpose({ load })
 .json-box.small {
   max-height: 140px;
   padding: 6px 8px;
+}
+
+.confirm-alert {
+  margin-bottom: 12px;
 }
 </style>

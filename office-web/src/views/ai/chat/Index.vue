@@ -79,6 +79,10 @@
                 >
                   取消执行
                 </el-button>
+                <template v-if="executionStatus === 'WAITING_CONFIRM'">
+                  <el-button size="small" type="primary" @click="openConfirm(true)">确认继续</el-button>
+                  <el-button size="small" type="danger" plain @click="openConfirm(false)">拒绝执行</el-button>
+                </template>
               </div>
               <el-timeline v-if="events.length" class="exec-timeline">
                 <el-timeline-item
@@ -109,6 +113,32 @@
                 </div>
                 <div v-if="result.message" class="result-message">{{ result.message }}</div>
               </el-card>
+
+              <!-- 人工确认（W6.3.6） -->
+              <el-dialog v-model="confirmVisible" :title="confirmApproved ? '确认继续执行' : '拒绝执行'" width="460px">
+                <el-alert
+                  type="warning"
+                  :closable="false"
+                  show-icon
+                  :title="confirmApproved ? '确认后敏感步骤将继续执行' : '拒绝后该步骤与执行将被取消'"
+                  class="confirm-alert"
+                />
+                <el-form label-width="80px">
+                  <el-form-item label="确认备注">
+                    <el-input v-model="confirmRemark" type="textarea" :rows="3" maxlength="500" show-word-limit />
+                  </el-form-item>
+                </el-form>
+                <template #footer>
+                  <el-button @click="confirmVisible = false">取消</el-button>
+                  <el-button
+                    :type="confirmApproved ? 'primary' : 'danger'"
+                    :loading="confirming"
+                    @click="submitConfirm"
+                  >
+                    {{ confirmApproved ? '确认执行' : '确认拒绝' }}
+                  </el-button>
+                </template>
+              </el-dialog>
             </div>
 
             <div v-if="mode !== 'execute' && !messages.length" class="message-empty">
@@ -188,6 +218,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   cancelExecution,
   chat,
+  confirmExecution,
   createSession,
   deleteSession,
   executeTask,
@@ -238,6 +269,11 @@ const executionStatus = ref('')
 const running = ref(false)
 // 执行结果卡片（W6.3.2）
 const result = ref(null)
+// 人工确认（W6.3.6）
+const confirmVisible = ref(false)
+const confirmApproved = ref(true)
+const confirmRemark = ref('')
+const confirming = ref(false)
 let eventSource = null
 // SSE 不可用时的降级轮询定时器（W6.3.2）
 let pollTimer = null
@@ -574,9 +610,9 @@ function handleEvent(type, raw) {
     running.value = false
     closeStream()
   } else if (data.status === 'WAITING_CONFIRM') {
+    // 挂起等待确认时保持连接，确认后事件继续推送
     executionStatus.value = 'WAITING_CONFIRM'
     running.value = false
-    closeStream()
   } else if (data.status) {
     executionStatus.value = 'RUNNING'
   }
@@ -616,6 +652,44 @@ async function onCancelExecution() {
 function goCenter() {
   if (executionId.value) {
     router.push(`/ai/center/${executionId.value}`)
+  }
+}
+
+// ---------------- 人工确认（W6.3.6） ----------------
+
+function openConfirm(approved) {
+  confirmApproved.value = approved
+  confirmRemark.value = ''
+  confirmVisible.value = true
+}
+
+async function submitConfirm() {
+  if (!executionId.value) {
+    return
+  }
+  confirming.value = true
+  try {
+    await confirmExecution(executionId.value, {
+      confirmed: confirmApproved.value,
+      remark: confirmRemark.value || undefined
+    })
+    confirmVisible.value = false
+    executionStatus.value = 'RUNNING'
+    running.value = true
+    events.value.push({
+      eventType: 'agent-confirm',
+      status: confirmApproved.value ? 'CONFIRMED' : 'REJECTED',
+      text: confirmApproved.value ? '已确认，继续执行' : '已拒绝，执行取消',
+      time: nowText()
+    })
+    ElMessage.success(confirmApproved.value ? '已确认，继续执行' : '已拒绝执行')
+    if (!eventSource && confirmApproved.value) {
+      openStream()
+    }
+  } catch (e) {
+    // 请求拦截器已提示
+  } finally {
+    confirming.value = false
   }
 }
 
@@ -976,5 +1050,9 @@ onMounted(async () => {
   color: #303133;
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+.confirm-alert {
+  margin-bottom: 12px;
 }
 </style>
