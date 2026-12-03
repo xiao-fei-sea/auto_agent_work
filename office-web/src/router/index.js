@@ -9,15 +9,25 @@ const layout = () => import('../layout/MainLayout.vue')
 const dashboard = () => import('../views/home/Index.vue')
 const placeholder = () => import('../views/placeholder/Index.vue')
 
-// 已实现的业务页面（W2.1）：系统管理下的用户/部门/角色
+// 已实现的业务页面（W2.1 系统管理、W2.2 任务、W2.3 日程、W2.4 文件、W2.5 工作台/工作量）
 const systemUser = () => import('../views/system/user/Index.vue')
 const systemDept = () => import('../views/system/dept/Index.vue')
 const systemRole = () => import('../views/system/role/Index.vue')
+const taskPage = () => import('../views/task/Index.vue')
+const schedulePage = () => import('../views/schedule/Index.vue')
+const filePage = () => import('../views/file/Index.vue')
+const workloadPage = () => import('../views/team/workload/Index.vue')
 
 const implementedPages = {
   '/system/user': systemUser,
   '/system/dept': systemDept,
-  '/system/role': systemRole
+  '/system/role': systemRole,
+  '/task': taskPage,
+  '/team/task': taskPage,
+  '/schedule': schedulePage,
+  '/team/calendar': schedulePage,
+  '/file': filePage,
+  '/team/workload': workloadPage
 }
 
 // 由菜单树自动生成业务占位路由（W1.4.3），已实现的页面不再生成占位
@@ -44,6 +54,36 @@ const implementedRoutes = [
     path: '/system/role',
     component: systemRole,
     meta: { title: '角色权限', permission: 'role:list' }
+  },
+  {
+    path: '/task',
+    component: taskPage,
+    meta: { title: '我的任务', permission: 'task:list' }
+  },
+  {
+    path: '/team/task',
+    component: taskPage,
+    meta: { title: '部门任务', permission: 'task:list' }
+  },
+  {
+    path: '/schedule',
+    component: schedulePage,
+    meta: { title: '日程管理', permission: 'schedule:list' }
+  },
+  {
+    path: '/team/calendar',
+    component: schedulePage,
+    meta: { title: '团队日历', permission: 'schedule:list' }
+  },
+  {
+    path: '/file',
+    component: filePage,
+    meta: { title: '文件管理', permission: 'file:list' }
+  },
+  {
+    path: '/team/workload',
+    component: workloadPage,
+    meta: { title: '团队工作量', permission: 'stats:view' }
   }
 ]
 
