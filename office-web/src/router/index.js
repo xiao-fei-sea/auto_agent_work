@@ -9,14 +9,43 @@ const layout = () => import('../layout/MainLayout.vue')
 const dashboard = () => import('../views/home/Index.vue')
 const placeholder = () => import('../views/placeholder/Index.vue')
 
-// 由菜单树自动生成业务占位路由（W1.4.3），后续按开发计划逐页替换组件
+// 已实现的业务页面（W2.1）：系统管理下的用户/部门/角色
+const systemUser = () => import('../views/system/user/Index.vue')
+const systemDept = () => import('../views/system/dept/Index.vue')
+const systemRole = () => import('../views/system/role/Index.vue')
+
+const implementedPages = {
+  '/system/user': systemUser,
+  '/system/dept': systemDept,
+  '/system/role': systemRole
+}
+
+// 由菜单树自动生成业务占位路由（W1.4.3），已实现的页面不再生成占位
 const businessRoutes = flattenMenu()
-  .filter((item) => item.path !== '/dashboard')
+  .filter((item) => item.path !== '/dashboard' && !implementedPages[item.path])
   .map((item) => ({
     path: item.path,
     component: placeholder,
     meta: { title: item.title, permission: item.permission }
   }))
+
+const implementedRoutes = [
+  {
+    path: '/system/user',
+    component: systemUser,
+    meta: { title: '用户管理', permission: 'user:list' }
+  },
+  {
+    path: '/system/dept',
+    component: systemDept,
+    meta: { title: '部门管理', permission: 'dept:list' }
+  },
+  {
+    path: '/system/role',
+    component: systemRole,
+    meta: { title: '角色权限', permission: 'role:list' }
+  }
+]
 
 const router = createRouter({
   history: createWebHistory(),
@@ -29,6 +58,7 @@ const router = createRouter({
       redirect: '/dashboard',
       children: [
         { path: 'dashboard', name: 'dashboard', component: dashboard, meta: { title: '工作台' } },
+        ...implementedRoutes,
         ...businessRoutes
       ]
     },
