@@ -17,6 +17,8 @@ const taskPage = () => import('../views/task/Index.vue')
 const schedulePage = () => import('../views/schedule/Index.vue')
 const filePage = () => import('../views/file/Index.vue')
 const workloadPage = () => import('../views/team/workload/Index.vue')
+// W3.2.5 AI 对话页：对话与智能任务创建复用同一组件
+const agentChatPage = () => import('../views/ai/chat/Index.vue')
 
 const implementedPages = {
   '/system/user': systemUser,
@@ -27,7 +29,9 @@ const implementedPages = {
   '/schedule': schedulePage,
   '/team/calendar': schedulePage,
   '/file': filePage,
-  '/team/workload': workloadPage
+  '/team/workload': workloadPage,
+  '/ai/chat': agentChatPage,
+  '/ai/create': agentChatPage
 }
 
 // 由菜单树自动生成业务占位路由（W1.4.3），已实现的页面不再生成占位
@@ -84,6 +88,16 @@ const implementedRoutes = [
     path: '/team/workload',
     component: workloadPage,
     meta: { title: '团队工作量', permission: 'stats:view' }
+  },
+  {
+    path: '/ai/chat',
+    component: agentChatPage,
+    meta: { title: 'AI 对话', permission: 'agent:execute', mode: 'chat' }
+  },
+  {
+    path: '/ai/create',
+    component: agentChatPage,
+    meta: { title: '智能任务创建', permission: 'task:create', mode: 'execute' }
   }
 ]
 
