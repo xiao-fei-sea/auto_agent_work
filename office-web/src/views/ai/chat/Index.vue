@@ -94,6 +94,21 @@
                 </el-timeline-item>
               </el-timeline>
               <el-empty v-else description="输入需求后，AI 将拆解并逐步骤执行" :image-size="60" />
+
+              <!-- 最终结果卡片（W6.3.2） -->
+              <el-card v-if="result" shadow="never" class="result-card">
+                <div class="result-head">
+                  <span class="result-title">执行结果</span>
+                  <el-tag size="small" :type="statusTagType(result.status)">{{ statusText(result.status) }}</el-tag>
+                  <el-button link type="primary" class="result-link" @click="goCenter">查看执行详情</el-button>
+                </div>
+                <div class="result-body">
+                  <div class="result-item">步骤：{{ result.successSteps }}/{{ result.totalSteps }} 成功</div>
+                  <div class="result-item">失败：{{ result.failedSteps || 0 }}</div>
+                  <div class="result-item">耗时：{{ formatDuration(result.duration) }}</div>
+                </div>
+                <div v-if="result.message" class="result-message">{{ result.message }}</div>
+              </el-card>
             </div>
 
             <div v-if="mode !== 'execute' && !messages.length" class="message-empty">
@@ -167,7 +182,7 @@
 
 <script setup>
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
 import {
@@ -176,6 +191,7 @@ import {
   createSession,
   deleteSession,
   executeTask,
+  executionDetail,
   executionStreamUrl,
   pageSessions,
   renameSession,
@@ -184,6 +200,7 @@ import {
 import { TOKEN_KEY } from '../../../api/request'
 
 const route = useRoute()
+const router = useRouter()
 
 // 对话页与智能任务创建页复用同一组件，用路由 meta.mode 区分默认模式
 const mode = ref(route.meta.mode === 'execute' ? 'execute' : 'chat')
@@ -219,7 +236,11 @@ const events = ref([])
 const executionId = ref(null)
 const executionStatus = ref('')
 const running = ref(false)
+// 执行结果卡片（W6.3.2）
+const result = ref(null)
 let eventSource = null
+// SSE 不可用时的降级轮询定时器（W6.3.2）
+let pollTimer = null
 
 const EVENT_TYPE_TEXT = {
   'agent-plan': '计划',
@@ -411,6 +432,7 @@ async function scrollToBottom() {
 async function startExecute(text) {
   closeStream()
   events.value = []
+  result.value = null
   executionStatus.value = 'PENDING'
   executionId.value = null
   running.value = true
@@ -437,17 +459,95 @@ async function startExecute(text) {
 function openStream() {
   const token = localStorage.getItem(TOKEN_KEY)
   eventSource = new EventSource(executionStreamUrl(executionId.value, token))
+  let received = false
   Object.keys(EVENT_TYPE_TEXT).forEach((type) => {
-    eventSource.addEventListener(type, (evt) => handleEvent(type, evt.data))
+    eventSource.addEventListener(type, (evt) => {
+      received = true
+      handleEvent(type, evt.data)
+    })
   })
   eventSource.onerror = () => {
-    // 服务端在结束事件后主动关闭连接，属正常情况
-    if (running.value) {
-      running.value = false
-      executionStatus.value = executionStatus.value || 'FAILED'
-    }
     closeStream()
+    // 服务端在结束事件后主动关闭连接属正常情况；仍在执行说明 SSE 不可用，降级轮询
+    if (!running.value) {
+      return
+    }
+    events.value.push({
+      eventType: 'agent-tool',
+      status: 'RUNNING',
+      text: received ? '事件流已断开，切换为轮询获取执行状态' : '事件流不可用，切换为轮询获取执行状态',
+      time: nowText()
+    })
+    startPolling()
   }
+}
+
+// SSE 不可用时的降级轮询（W6.3.2）：每 2 秒拉取执行详情，结束后补一条完成事件
+function startPolling() {
+  stopPolling()
+  pollTimer = setInterval(async () => {
+    if (!executionId.value) {
+      stopPolling()
+      return
+    }
+    try {
+      const res = await executionDetail(executionId.value)
+      const data = res.data
+      executionStatus.value = data.status
+      if (data.status === 'WAITING_CONFIRM') {
+        running.value = false
+        stopPolling()
+        events.value.push({
+          eventType: 'agent-confirm',
+          status: 'WAITING_CONFIRM',
+          text: '存在敏感操作，等待人工确认',
+          time: nowText()
+        })
+        return
+      }
+      if (isFinalStatus(data.status)) {
+        running.value = false
+        stopPolling()
+        result.value = {
+          status: data.status,
+          totalSteps: data.totalSteps,
+          successSteps: data.successSteps,
+          failedSteps: data.failedSteps,
+          duration: durationOf(data),
+          message: data.message
+        }
+        events.value.push({
+          eventType: 'agent-finish',
+          status: data.status,
+          text: `执行结束：${statusText(data.status)}（步骤 ${data.successSteps || 0}/${data.totalSteps || 0} 成功）`,
+          time: nowText()
+        })
+        scrollToBottom()
+      }
+    } catch (e) {
+      stopPolling()
+    }
+  }, 2000)
+}
+
+function stopPolling() {
+  if (pollTimer) {
+    clearInterval(pollTimer)
+    pollTimer = null
+  }
+}
+
+function isFinalStatus(status) {
+  return ['SUCCESS', 'FAILED', 'CANCELLED'].includes(status)
+}
+
+function durationOf(detail) {
+  if (!detail.startTime || !detail.endTime) {
+    return 0
+  }
+  const start = new Date(String(detail.startTime).replace(' ', 'T')).getTime()
+  const end = new Date(String(detail.endTime).replace(' ', 'T')).getTime()
+  return Math.max(0, end - start)
 }
 
 function handleEvent(type, raw) {
@@ -461,7 +561,16 @@ function handleEvent(type, raw) {
   events.value.push({ eventType: type, status: data.status, text, time: nowText() })
   scrollToBottom()
   if (type === 'agent-finish') {
+    const extras = data.extras || {}
     executionStatus.value = data.status
+    result.value = {
+      status: data.status,
+      totalSteps: extras.totalSteps,
+      successSteps: extras.successSteps,
+      failedSteps: extras.failedSteps,
+      duration: extras.duration,
+      message: extras.finalResult || data.message
+    }
     running.value = false
     closeStream()
   } else if (data.status === 'WAITING_CONFIRM') {
@@ -496,6 +605,7 @@ async function onCancelExecution() {
     executionStatus.value = 'CANCELLED'
     running.value = false
     events.value.push({ eventType: 'agent-finish', status: 'CANCELLED', text: '已取消执行', time: nowText() })
+    result.value = { status: 'CANCELLED', totalSteps: 0, successSteps: 0, failedSteps: 0, duration: 0, message: '执行已取消' }
     closeStream()
     ElMessage.success('已取消执行')
   } catch (e) {
@@ -503,7 +613,22 @@ async function onCancelExecution() {
   }
 }
 
+function goCenter() {
+  if (executionId.value) {
+    router.push(`/ai/center/${executionId.value}`)
+  }
+}
+
+function formatDuration(ms) {
+  const value = Number(ms) || 0
+  if (value >= 1000) {
+    return `${(value / 1000).toFixed(1)}s`
+  }
+  return `${value}ms`
+}
+
 function closeStream() {
+  stopPolling()
   if (eventSource) {
     eventSource.close()
     eventSource = null
@@ -808,6 +933,48 @@ onMounted(async () => {
   font-size: 13px;
   color: #606266;
   line-height: 1.6;
+  word-break: break-word;
+}
+
+.result-card {
+  margin-top: 16px;
+  background: #f7fbff;
+  border-color: #c6e2ff;
+}
+
+.result-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.result-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #303133;
+}
+
+.result-link {
+  margin-left: auto;
+}
+
+.result-body {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-top: 10px;
+}
+
+.result-item {
+  font-size: 13px;
+  color: #606266;
+}
+
+.result-message {
+  margin-top: 8px;
+  font-size: 13px;
+  color: #303133;
+  white-space: pre-wrap;
   word-break: break-word;
 }
 </style>
