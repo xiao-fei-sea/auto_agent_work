@@ -4,9 +4,31 @@ server:
 spring:
   application:
     name: office-ai-platform
+  # 默认激活开发环境（Docker MySQL 3307 / Redis 6379），生产通过 SPRING_PROFILES_ACTIVE=prod 切换
+  profiles:
+    active: ${SPRING_PROFILES_ACTIVE:dev}
+
+# MyBatis-Plus（W1.2.1）：逻辑删除 + 驼峰映射
+mybatis-plus:
+  mapper-locations: classpath*:/mapper/**/*.xml
+  configuration:
+    map-underscore-to-camel-case: true
+    log-impl: org.apache.ibatis.logging.slf4j.Slf4jImpl
+  global-config:
+    banner: false
+    db-config:
+      logic-delete-field: deleted
+      logic-delete-value: 1
+      logic-not-delete-value: 0
+
+# JWT（W1.2.6 工具类配置，W1.3 登录接入）
+app:
+  jwt:
+    secret: ${JWT_SECRET:office-ai-dev-jwt-secret-key-change-me-32bytes!!}
+    expire-seconds: ${JWT_EXPIRE_SECONDS:7200}
 
 # Knife4j 接口文档（W1.1.5）
-# 生产环境通过 application-prod.yml 关闭：knife4j.enable=false
+# 生产环境通过 application-prod.yml 覆盖：knife4j.enable=false
 knife4j:
   enable: true
   setting:

@@ -1,0 +1,24 @@
+# 开发环境配置（W1.4.5）
+# 默认 profile，指向 Docker 启动的开发容器：
+#   office-dev-mysql（localhost:3307，office / Office@123456，库 office_ai）
+#   office-dev-redis（localhost:6379，密码 Redis@123456）
+# 环境变量可覆盖，见 docs/08-开发环境说明.md
+
+spring:
+  datasource:
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    url: jdbc:mysql://${MYSQL_HOST:localhost}:${MYSQL_PORT:3307}/${MYSQL_DATABASE:office_ai}?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
+    username: ${MYSQL_USER:office}
+    password: ${MYSQL_PASSWORD:Office@123456}
+
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:Redis@123456}
+      database: 0
+
+# 开发环境日志：打印 SQL 与业务调试信息
+logging:
+  level:
+    com.office: debug

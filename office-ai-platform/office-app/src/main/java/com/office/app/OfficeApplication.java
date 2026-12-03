@@ -1,5 +1,6 @@
 package com.office.app;
 
+import org.mybatis.spring.annotation.MapperScan;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 
@@ -10,6 +11,15 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
  * 见《02-架构设计》第 7 节。</p>
  */
 @SpringBootApplication(scanBasePackages = "com.office")
+@MapperScan({
+        "com.office.system.mapper",
+        "com.office.task.mapper",
+        "com.office.schedule.mapper",
+        "com.office.file.mapper",
+        "com.office.workflow.mapper",
+        "com.office.ai.mapper",
+        "com.office.admin.mapper"
+})
 public class OfficeApplication {
 
     public static void main(String[] args) {
