@@ -26,6 +26,10 @@ pnpm-debug.log*
 logs/
 *.log
 
+# ===== 上传文件（W2.4 本地存储目录）=====
+uploads/
+office-ai-platform/uploads/
+
 # ===== 操作系统 =====
 Thumbs.db
 .DS_Store

@@ -7,6 +7,11 @@ spring:
   # 默认激活开发环境（Docker MySQL 3307 / Redis 6379），生产通过 SPRING_PROFILES_ACTIVE=prod 切换
   profiles:
     active: ${SPRING_PROFILES_ACTIVE:dev}
+  # 文件上传限制（W2.4）：单文件 20MB，与 FileServiceImpl 的校验保持一致
+  servlet:
+    multipart:
+      max-file-size: 20MB
+      max-request-size: 25MB
 
 # MyBatis-Plus（W1.2.1）：逻辑删除 + 驼峰映射
 mybatis-plus:
@@ -26,6 +31,9 @@ app:
   jwt:
     secret: ${JWT_SECRET:office-ai-dev-jwt-secret-key-change-me-32bytes!!}
     expire-seconds: ${JWT_EXPIRE_SECONDS:7200}
+  # 本地文件存储目录（W2.4），生产建议挂载独立数据盘或切换对象存储
+  file:
+    upload-dir: ${FILE_UPLOAD_DIR:./uploads}
 
 # Knife4j 接口文档（W1.1.5）
 # 生产环境通过 application-prod.yml 覆盖：knife4j.enable=false
