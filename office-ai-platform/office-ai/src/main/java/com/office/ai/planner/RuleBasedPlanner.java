@@ -32,6 +32,10 @@ public class RuleBasedPlanner {
 
     private static final Pattern QUOTED = Pattern.compile("[「“\"《']([^」”\"》']+)[」”\"》']");
 
+    /** 「内容是/标题是」形式的显式标题（W7.3.4） */
+    private static final Pattern CONTENT_LABEL = Pattern.compile(
+            "(?:任务)?(?:内容|标题|任务名|名称)\\s*(?:是|为|：|:)\\s*([^，,。；;]+)");
+
     private static final Pattern TASK_VERB = Pattern.compile(
             "(?:帮我|请|麻烦|帮忙|给我|请你|我想|我要)?\\s*"
                     + "(?:创建|新建|添加|建立|安排|生成|建|记|加)(?:一个|一条|个|条|一项)?(?:新的)?(?:任务|待办)"
@@ -308,21 +312,38 @@ public class RuleBasedPlanner {
     }
 
     private boolean isCreateSchedule(String text) {
-        if (!containsAny(text, "日程", "会议", "开会")) {
-            return false;
-        }
-        if (text.contains("通知")) {
+        if (!hasScheduleNoun(text)) {
             return false;
         }
         if (containsAny(text, "查询", "查看", "看看", "有哪些", "有什么", "多少", "列出", "哪些")) {
             return false;
         }
-        return text.contains("开会")
-                || containsAny(text, "创建", "新建", "添加", "安排", "预约", "组织", "订", "约", "开");
+        if (text.contains("开会")) {
+            // 「通知某人明天开会」优先按通知意图处理，避免被误判为创建日程
+            return !text.contains("通知");
+        }
+        // 动词与日程名词相邻（创建日程 / 安排会议 / 组织评审会）
+        if (Pattern.compile("(?:创建|新建|添加|安排|预约|组织|订|约|开)\\s*(?:一个|一场|个|场|次)?\\s*(?:新的)?"
+                + "(?:日程|会议|评审会|周会|例会)").matcher(text).find()) {
+            return true;
+        }
+        // 动词与名词之间插入时间等信息（安排周五下午两点 项目评审会）
+        return containsAny(text, "安排", "预约", "组织") && hasScheduleNoun(text);
+    }
+
+    /**
+     * 是否为日程/会议类名词（W7.3.4）。
+     *
+     * <p>除「日程、会议、开会」外，还识别「评审会、周会、例会」等以「会」结尾的短语，
+     * 覆盖「安排周五下午两点 项目评审会」这类真实表达。</p>
+     */
+    private boolean hasScheduleNoun(String text) {
+        return containsAny(text, "日程", "会议", "开会")
+                || Pattern.compile("[\\u4e00-\\u9fa5]{2}会(?=[，,。；;\\s]|$)").matcher(text).find();
     }
 
     private boolean isQuerySchedule(String text) {
-        return containsAny(text, "日程", "会议")
+        return hasScheduleNoun(text)
                 && containsAny(text, "查询", "查看", "看看", "有哪些", "有什么", "多少", "列出", "哪些", "吗");
     }
 
@@ -363,7 +384,15 @@ public class RuleBasedPlanner {
         title = title.replaceAll("(?:任务|待办)$", "");
         title = title.split("负责人|负责|指派给|分配给|截止|完成时间|优先级|描述|备注")[0];
         title = TIME_PREFIX.split(title, 2)[0];
-        return title.replaceAll("[，,。；;：:\\s]+$", "").trim();
+        title = title.replaceAll("[，,。；;：:\\s]+$", "").trim();
+        if (!StringUtils.hasText(title)) {
+            // 「创建一个任务并分配给张三，内容是整理测试报告」：标题放在显式标签后
+            Matcher label = CONTENT_LABEL.matcher(text);
+            if (label.find()) {
+                return label.group(1).trim();
+            }
+        }
+        return title;
     }
 
     private String extractScheduleTitle(String text) {
@@ -386,7 +415,15 @@ public class RuleBasedPlanner {
         title = title.replaceAll("在[^，,。；;\\s]{1,20}?(?:开会|开个会|会议|讨论|进行).*$", "");
         title = title.replaceAll("[，,。；;：:\\s]+$", "").trim();
         if (!StringUtils.hasText(title)) {
-            title = text.contains("会议") ? "会议" : "日程";
+            // 「安排周五下午两点 项目评审会 邀请张三参加」：去掉动词与时间词后取剩余名词短语
+            String rest = SCHEDULE_VERB.matcher(source).replaceFirst("");
+            rest = TIME_PREFIX.matcher(rest).replaceAll(" ").trim();
+            // 中文数字时间（两点/十点半）不在 TIME_PREFIX 的数字分支内，单独清理
+            rest = rest.replaceAll("^(?:[一二三四五六七八九十两\\d]{1,3}点(?:半|整)?[\\s，,]*)", "");
+            rest = rest.replaceAll("(邀请|参加|参与|通知|地点|在).*$", "");
+            rest = rest.replaceAll("[，,。；;：:\\s]*(?:并|且|然后|接着|再)$", "");
+            rest = rest.replaceAll("[，,。；;：:\\s]+$", "").trim();
+            title = StringUtils.hasText(rest) ? rest : (text.contains("会议") ? "会议" : "日程");
         }
         return title;
     }
@@ -445,7 +482,7 @@ public class RuleBasedPlanner {
             }
             List<String> members = new ArrayList<>();
             for (String token : matcher.group(1).split("[、，,和\\s]+")) {
-                String name = token.replaceAll("(一起|开会|会议)$", "").trim();
+                String name = token.replaceAll("(一起|开会|会议|参加|参与)$", "").trim();
                 if (name.length() >= 2 && name.length() <= 6 && !containsAny(name,
                         "明天", "今天", "下周", "本周", "下午", "上午", "晚上", "会议", "开会")) {
                     members.add(name);
@@ -466,8 +503,9 @@ public class RuleBasedPlanner {
             }
             List<String> names = new ArrayList<>();
             for (String token : matcher.group(1).split("[、，,]+")) {
-                if (token.length() >= 2 && token.length() <= 4) {
-                    names.add(token);
+                String name = token.replaceAll("(参加|参与|开会|会议|一起)$", "").trim();
+                if (name.length() >= 2 && name.length() <= 4) {
+                    names.add(name);
                 }
             }
             if (!names.isEmpty()) {
