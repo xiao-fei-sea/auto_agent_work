@@ -146,6 +146,13 @@ public class AgentExecutionServiceImpl implements AgentExecutionService {
                 dto.getRemark());
     }
 
+    @Override
+    public ExecutionSubmitVO cancel(Long executionId) {
+        AgentExecution execution = requireVisible(executionId);
+        LoginUser loginUser = SecurityUtils.requireLogin();
+        return coordinator.cancel(loginUser, execution.getId());
+    }
+
     /** 校验可见性：本人或超级管理员 */
     private AgentExecution requireVisible(Long id) {
         AgentExecution execution = id == null ? null : executionMapper.selectById(id);

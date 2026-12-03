@@ -670,6 +670,63 @@ public class Coordinator {
         log.info("执行 {} 已被拒绝，相关步骤已取消", execution.getId());
     }
 
+    /**
+     * 取消执行（W5.5.5）：发起人可取消 PENDING / RUNNING / WAITING_CONFIRM 的执行。
+     *
+     * <p>CAS 置执行 CANCELLED，待执行步骤置 SKIPPED、待确认步骤置 CANCELLED，
+     * 后续到达的执行消息因执行已终态而直接跳过，不再派发新步骤。</p>
+     */
+    public ExecutionSubmitVO cancel(LoginUser loginUser, Long executionId) {
+        AgentExecution execution = executionMapper.selectById(executionId);
+        if (execution == null) {
+            throw new BusinessException(ResultCode.NOT_FOUND, "执行记录不存在：" + executionId);
+        }
+        ExecutionStatus current = ExecutionStatus.of(execution.getStatus());
+        if (current == null || current.isTerminal()) {
+            throw new BusinessException(ResultCode.EXEC_CANCELLED, "执行已结束，无法取消");
+        }
+        AgentStateMachine.transit(current.name(), ExecutionStatus.CANCELLED.name());
+        if (executionMapper.casStatus(executionId, current.name(), ExecutionStatus.CANCELLED.name()) == 0) {
+            throw new BusinessException(ResultCode.EXEC_CANCELLED, "执行状态已变化，请刷新后重试");
+        }
+        statusCache.put(executionId, ExecutionStatus.CANCELLED.name());
+
+        cancelRemainingSteps(executionId);
+
+        AgentPlan plan = JsonUtils.fromJson(execution.getExecutionPlan(), AgentPlan.class);
+        if (plan == null || plan.getSteps() == null) {
+            plan = new AgentPlan();
+            plan.setGoal(execution.getUserRequest());
+            plan.setSteps(List.of());
+        }
+        finishExecution(executionId, ExecutionStatus.CANCELLED,
+                buildFinalResult(plan, ExecutionStatus.CANCELLED, executionId));
+        log.info("执行 {} 已被用户 {} 取消", executionId, loginUser.getUsername());
+        return toSubmitVO(executionMapper.selectById(executionId));
+    }
+
+    /** 取消时收尾步骤：待执行置 SKIPPED、待确认置 CANCELLED，运行中的步骤由执行器自行落定 */
+    private void cancelRemainingSteps(Long executionId) {
+        for (AgentStep step : stepMapper.selectByExecution(executionId)) {
+            ExecutionStatus status = ExecutionStatus.of(step.getStatus());
+            if (status == ExecutionStatus.PENDING) {
+                if (stepMapper.casStatus(step.getId(), ExecutionStatus.PENDING.name(),
+                        ExecutionStatus.SKIPPED.name()) > 0) {
+                    AgentStep patch = new AgentStep();
+                    patch.setId(step.getId());
+                    patch.setEndTime(LocalDateTime.now());
+                    patch.setOutputData(JsonUtils.toJson(Map.of(
+                            "success", false,
+                            "message", "执行已取消，步骤不再执行")));
+                    stepMapper.updateById(patch);
+                }
+            } else if (status == ExecutionStatus.WAITING_CONFIRM) {
+                stepMapper.casStatus(step.getId(), ExecutionStatus.WAITING_CONFIRM.name(),
+                        ExecutionStatus.CANCELLED.name());
+            }
+        }
+    }
+
     private ExecutionSubmitVO toSubmitVO(AgentExecution execution) {
         ExecutionSubmitVO vo = new ExecutionSubmitVO();
         vo.setExecutionId(execution.getId());

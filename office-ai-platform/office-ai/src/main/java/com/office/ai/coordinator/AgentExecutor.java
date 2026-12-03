@@ -254,7 +254,14 @@ public class AgentExecutor {
         }
         AgentStateMachine.transit(step.getStatus(), target.name());
         if (stepMapper.casStatus(step.getId(), step.getStatus(), target.name()) == 0) {
+            // 状态已被取消等并发操作改变：仅保留输出供排查，不覆盖状态（W5.5.5）
             log.warn("步骤 {} 状态已变更，结果仅落库输出数据", step.getStepCode());
+            AgentStep patch = new AgentStep();
+            patch.setId(step.getId());
+            patch.setEndTime(step.getEndTime());
+            patch.setOutputData(step.getOutputData());
+            stepMapper.updateById(patch);
+            return;
         }
         step.setStatus(target.name());
         stepMapper.updateById(step);

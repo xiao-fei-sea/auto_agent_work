@@ -31,4 +31,11 @@ public interface AgentExecutionService {
      * @param dto         确认结论与备注
      */
     ExecutionSubmitVO confirm(Long executionId, ConfirmDTO dto);
+
+    /**
+     * 取消执行（W5.5.5）：发起人可取消未结束的执行，后续步骤不再派发。
+     *
+     * @param executionId 执行 ID
+     */
+    ExecutionSubmitVO cancel(Long executionId);
 }

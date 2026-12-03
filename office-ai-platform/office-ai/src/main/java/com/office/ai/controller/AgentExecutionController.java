@@ -52,6 +52,13 @@ public class AgentExecutionController {
         return Result.success("处理成功", executionService.confirm(executionId, dto));
     }
 
+    @Operation(summary = "取消执行", description = "发起人可取消未结束的执行，未执行步骤置为跳过，不再派发")
+    @PostMapping("/cancel/{executionId}")
+    @PreAuthorize("hasPermission('agent:cancel')")
+    public Result<ExecutionSubmitVO> cancel(@PathVariable Long executionId) {
+        return Result.success("已取消", executionService.cancel(executionId));
+    }
+
     @Operation(summary = "执行详情", description = "含执行概况、计划目标、各步骤状态与工具调用明细")
     @GetMapping("/execution/{id}")
     @PreAuthorize("hasPermission('agent:execute')")
