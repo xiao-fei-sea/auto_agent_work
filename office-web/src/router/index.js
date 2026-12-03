@@ -19,6 +19,9 @@ const filePage = () => import('../views/file/Index.vue')
 const workloadPage = () => import('../views/team/workload/Index.vue')
 // W3.2.5 AI 对话页：对话与智能任务创建复用同一组件
 const agentChatPage = () => import('../views/ai/chat/Index.vue')
+// W6.1.4 审批三页复用同一组件，通过 meta.approvalTab 区分初始页签
+const approvalPage = () => import('../views/approval/Index.vue')
+const workflowPage = () => import('../views/system/workflow/Index.vue')
 
 const implementedPages = {
   '/system/user': systemUser,
@@ -31,7 +34,11 @@ const implementedPages = {
   '/file': filePage,
   '/team/workload': workloadPage,
   '/ai/chat': agentChatPage,
-  '/ai/create': agentChatPage
+  '/ai/create': agentChatPage,
+  '/approval/mine': approvalPage,
+  '/approval/todo': approvalPage,
+  '/approval/record': approvalPage,
+  '/system/workflow': workflowPage
 }
 
 // 由菜单树自动生成业务占位路由（W1.4.3），已实现的页面不再生成占位
@@ -98,6 +105,26 @@ const implementedRoutes = [
     path: '/ai/create',
     component: agentChatPage,
     meta: { title: '智能任务创建', permission: 'task:create', mode: 'execute' }
+  },
+  {
+    path: '/approval/mine',
+    component: approvalPage,
+    meta: { title: '我的申请', permission: 'approval:submit', approvalTab: 'mine' }
+  },
+  {
+    path: '/approval/todo',
+    component: approvalPage,
+    meta: { title: '待我审批', permission: 'approval:todo', approvalTab: 'todo' }
+  },
+  {
+    path: '/approval/record',
+    component: approvalPage,
+    meta: { title: '审批记录', permission: 'approval:list', approvalTab: 'record' }
+  },
+  {
+    path: '/system/workflow',
+    component: workflowPage,
+    meta: { title: '工作流配置', permission: 'config:list' }
   }
 ]
 
