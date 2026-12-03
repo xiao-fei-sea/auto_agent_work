@@ -38,6 +38,8 @@ import com.office.ai.planner.DagUtils;
 import com.office.ai.planner.PlanValidator;
 import com.office.ai.planner.PlannerAgent;
 import com.office.ai.service.ConfirmationService;
+import com.office.ai.sse.AgentEvent;
+import com.office.ai.sse.AgentEventPublisher;
 import com.office.ai.support.JsonUtils;
 import com.office.ai.vo.ExecutionSubmitVO;
 import com.office.common.exception.BusinessException;
@@ -102,6 +104,9 @@ public class Coordinator {
     @Resource
     private ConfirmationService confirmationService;
 
+    @Resource
+    private AgentEventPublisher eventPublisher;
+
     /** 单次执行最大步骤数配置键（W5.4.4） */
     private static final String CONFIG_MAX_STEPS = "agent.max.steps";
 
@@ -146,6 +151,7 @@ public class Coordinator {
         }
         agentMqProducer.publishExecute(executionId);
         log.info("执行 {} 计划已生成，共 {} 个步骤", executionId, plan.getSteps().size());
+        eventPublisher.publish(AgentEvent.plan(executionId, plan.getGoal(), plan.getSteps().size()));
     }
 
     /**
@@ -348,6 +354,8 @@ public class Coordinator {
                         output.put("message", "上游步骤失败或已跳过，本步骤不再执行");
                         patch.setOutputData(JsonUtils.toJson(output));
                         stepMapper.updateById(patch);
+                        eventPublisher.publish(AgentEvent.step(entity.getExecutionId(), entity.getAgentType(), code,
+                                ExecutionStatus.SKIPPED.name(), "上游步骤失败或已跳过，本步骤不再执行"));
                     }
                 }
                 changed = true;
@@ -360,6 +368,8 @@ public class Coordinator {
                              LoginUser loginUser, ConcurrentMap<String, ExecutionStatus> statuses,
                              ConcurrentMap<String, Object> variables) {
         statuses.put(planStep.getStepId(), ExecutionStatus.RUNNING);
+        eventPublisher.publish(AgentEvent.step(execution.getId(), planStep.getAgent(), planStep.getStepId(),
+                ExecutionStatus.RUNNING.name(), "步骤开始执行：" + planStep.getDescription()));
         AgentResult result;
         try {
             result = agentExecutor.execute(execution, planStep, entity, loginUser, variables);
@@ -378,6 +388,8 @@ public class Coordinator {
         } else {
             statuses.put(planStep.getStepId(), ExecutionStatus.FAILED);
         }
+        eventPublisher.publish(AgentEvent.step(execution.getId(), planStep.getAgent(), planStep.getStepId(),
+                statuses.get(planStep.getStepId()).name(), result.getMessage()));
     }
 
     /** 本轮结束后判断：等待确认则暂停，仍有待执行步骤则投递下一轮，否则汇总收尾 */
@@ -504,6 +516,16 @@ public class Coordinator {
         executionMapper.update(null, wrapper);
         executionMapper.updateCounters(executionId, total, success, failed);
         statusCache.put(executionId, target.name());
+
+        // 推送结束事件（W6.2.3）：等待确认不是终态，不关闭事件流
+        if (target != ExecutionStatus.WAITING_CONFIRM) {
+            // 数据库 DATETIME 精度为秒且四舍五入，可能略晚于实际开始时间，耗时下限取 0
+            long duration = execution.getStartTime() == null ? 0L
+                    : Math.max(0L, java.time.Duration.between(execution.getStartTime(), LocalDateTime.now()).toMillis());
+            Object message = JsonUtils.toMap(finalResult).get("message");
+            eventPublisher.publish(AgentEvent.finish(executionId, target.name(), total, success, failed,
+                    duration, message == null ? null : String.valueOf(message), finalResult));
+        }
     }
 
     private String buildFinalResult(AgentPlan plan, ExecutionStatus finalStatus, Long executionId) {

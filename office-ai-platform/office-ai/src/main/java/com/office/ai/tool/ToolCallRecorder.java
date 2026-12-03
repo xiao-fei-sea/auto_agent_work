@@ -10,6 +10,8 @@ import org.springframework.stereotype.Component;
 
 import com.office.ai.entity.AgentToolCall;
 import com.office.ai.mapper.AgentToolCallMapper;
+import com.office.ai.sse.AgentEvent;
+import com.office.ai.sse.AgentEventPublisher;
 import com.office.ai.support.JsonUtils;
 
 import jakarta.annotation.Resource;
@@ -32,6 +34,9 @@ public class ToolCallRecorder {
 
     @Resource
     private AgentToolCallMapper toolCallMapper;
+
+    @Resource
+    private AgentEventPublisher eventPublisher;
 
     /** 执行前后脱敏日志 */
     public void logBefore(String agentType, String toolName, Map<String, Object> args) {
@@ -65,6 +70,12 @@ public class ToolCallRecorder {
         } catch (Exception e) {
             // 记录失败不影响业务执行
             log.warn("工具调用记录落库失败：{}", e.getMessage());
+        }
+
+        // 推送工具调用事件（W6.2.3）：仅多 Agent 执行（非对话）且已有执行 ID 时推送
+        if (context.getExecutionId() != null && context.getExecutionId() > 0) {
+            eventPublisher.publish(AgentEvent.tool(context.getExecutionId(), context.getAgentType(),
+                    context.getStepCode(), toolName, status, duration, errorMessage));
         }
     }
 

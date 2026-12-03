@@ -32,6 +32,9 @@ public class ToolContext {
     /** 关联的步骤 ID，可空 */
     private Long stepId;
 
+    /** 关联的步骤编码（计划内 stepCode），用于 SSE 事件与日志串联（W6.2.3） */
+    private String stepCode;
+
     /** 调用方 Agent 类型 */
     private String agentType;
 

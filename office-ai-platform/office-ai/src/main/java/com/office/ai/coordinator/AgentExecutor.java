@@ -25,6 +25,8 @@ import com.office.ai.entity.AgentStep;
 import com.office.ai.mapper.AgentStepMapper;
 import com.office.ai.planner.AgentStepPlan;
 import com.office.ai.service.ConfirmationService;
+import com.office.ai.sse.AgentEvent;
+import com.office.ai.sse.AgentEventPublisher;
 import com.office.ai.support.AgentSecurityContext;
 import com.office.ai.support.JsonUtils;
 import com.office.ai.tool.ToolContext;
@@ -68,6 +70,9 @@ public class AgentExecutor {
 
     @Resource
     private ConfirmationService confirmationService;
+
+    @Resource
+    private AgentEventPublisher eventPublisher;
 
     @Resource(name = "agentStepExecutorPool")
     private ThreadPoolTaskExecutor agentStepExecutorPool;
@@ -154,6 +159,7 @@ public class AgentExecutor {
         stepMapper.updateById(step);
 
         confirmationService.createWaiting(execution, step, confirmType, buildConfirmContent(execution, planStep));
+        eventPublisher.publish(AgentEvent.confirm(execution.getId(), planStep.getStepId(), confirmType, message));
         log.info("执行 {} 步骤 {} 进入人工确认（{}）", execution.getId(), planStep.getStepId(), confirmType);
         return AgentResult.needConfirm(confirmType, message, data);
     }
@@ -300,6 +306,7 @@ public class AgentExecutor {
         toolContext.setPermissions(loginUser.getPermissions());
         toolContext.setExecutionId(execution.getId());
         toolContext.setStepId(step.getId());
+        toolContext.setStepCode(planStep.getStepId());
         toolContext.setAgentType(planStep.getAgent());
         toolContext.setSessionId(execution.getSessionId());
         toolContext.setVariables(variables);
