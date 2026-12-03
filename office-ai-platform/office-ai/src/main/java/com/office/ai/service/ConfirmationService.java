@@ -14,6 +14,15 @@ import com.office.ai.entity.AgentStep;
  */
 public interface ConfirmationService {
 
+    /** 状态：待确认 */
+    String STATUS_WAITING = "WAITING";
+
+    /** 状态：已确认 */
+    String STATUS_CONFIRMED = "CONFIRMED";
+
+    /** 状态：已拒绝 */
+    String STATUS_REJECTED = "REJECTED";
+
     /**
      * 为敏感步骤创建待确认记录。
      *

@@ -26,15 +26,6 @@ import jakarta.annotation.Resource;
 @Service
 public class ConfirmationServiceImpl implements ConfirmationService {
 
-    /** 状态：待确认 */
-    public static final String STATUS_WAITING = "WAITING";
-
-    /** 状态：已确认 */
-    public static final String STATUS_CONFIRMED = "CONFIRMED";
-
-    /** 状态：已拒绝 */
-    public static final String STATUS_REJECTED = "REJECTED";
-
     /** 超时提示时间：2 小时后标记过期时间（仅提示，不自动执行） */
     private static final long EXPIRE_HOURS = 2L;
 

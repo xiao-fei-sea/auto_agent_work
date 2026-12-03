@@ -26,6 +26,7 @@ import com.office.ai.agent.ExecutionStatus;
 import com.office.ai.cache.ExecutionStatusCache;
 import com.office.ai.cache.RedisKeys;
 import com.office.ai.cache.RedisLock;
+import com.office.ai.entity.AgentConfirmation;
 import com.office.ai.entity.AgentExecution;
 import com.office.ai.entity.AgentStep;
 import com.office.ai.mapper.AgentExecutionMapper;
@@ -36,6 +37,7 @@ import com.office.ai.planner.AgentStepPlan;
 import com.office.ai.planner.DagUtils;
 import com.office.ai.planner.PlanValidator;
 import com.office.ai.planner.PlannerAgent;
+import com.office.ai.service.ConfirmationService;
 import com.office.ai.support.JsonUtils;
 import com.office.ai.vo.ExecutionSubmitVO;
 import com.office.common.exception.BusinessException;
@@ -96,6 +98,9 @@ public class Coordinator {
 
     @Resource
     private SysConfigService sysConfigService;
+
+    @Resource
+    private ConfirmationService confirmationService;
 
     /** 单次执行最大步骤数配置键（W5.4.4） */
     private static final String CONFIG_MAX_STEPS = "agent.max.steps";
@@ -550,6 +555,119 @@ public class Coordinator {
         summary.put("skippedSteps", skipped);
         summary.put("steps", details);
         return JsonUtils.toJson(summary);
+    }
+
+    /**
+     * 处理人工确认（W5.5.4）。
+     *
+     * <p>确认：确认记录置 CONFIRMED，把该步骤在已落库计划中的 needConfirm 改为 false、
+     * 步骤状态重置为 PENDING 后重新投递执行消息，由下一轮调度正常执行；</p>
+     * <p>拒绝：确认记录置 REJECTED，步骤置 CANCELLED，下游待执行步骤级联 SKIPPED，
+     * 执行置 CANCELLED 并汇总最终结果。</p>
+     *
+     * @param loginUser   处理人（发起人本人或超级管理员，由服务层校验）
+     * @param executionId 执行 ID
+     * @param confirmed   是否确认继续
+     * @param remark      处理备注
+     */
+    public ExecutionSubmitVO confirm(LoginUser loginUser, Long executionId, boolean confirmed, String remark) {
+        AgentExecution execution = executionMapper.selectById(executionId);
+        if (execution == null) {
+            throw new BusinessException(ResultCode.NOT_FOUND, "执行记录不存在：" + executionId);
+        }
+        if (!ExecutionStatus.WAITING_CONFIRM.name().equals(execution.getStatus())) {
+            throw new BusinessException(ResultCode.PLAN_INVALID,
+                    "执行当前状态为 " + execution.getStatus() + "，不支持人工确认");
+        }
+        AgentConfirmation confirmation = confirmationService.findWaiting(executionId);
+        if (confirmation == null) {
+            throw new BusinessException(ResultCode.NOT_FOUND, "该执行没有待处理的确认记录");
+        }
+        String targetStatus = confirmed ? ConfirmationService.STATUS_CONFIRMED : ConfirmationService.STATUS_REJECTED;
+        if (!confirmationService.handle(confirmation.getId(), targetStatus, loginUser.getId(), remark)) {
+            throw new BusinessException(ResultCode.PLAN_INVALID, "该确认记录已被处理，请刷新后重试");
+        }
+        AgentStep step = stepMapper.selectById(confirmation.getStepId());
+        if (step == null) {
+            throw new BusinessException(ResultCode.NOT_FOUND, "确认对应的步骤不存在");
+        }
+        if (confirmed) {
+            resumeConfirmedStep(execution, step);
+        } else {
+            cancelAfterReject(execution, step);
+        }
+        return toSubmitVO(executionMapper.selectById(executionId));
+    }
+
+    /** 确认后继续：计划中去掉确认标记，步骤重置为 PENDING 并重新入队 */
+    private void resumeConfirmedStep(AgentExecution execution, AgentStep step) {
+        if (executionMapper.casStatus(execution.getId(), ExecutionStatus.WAITING_CONFIRM.name(),
+                ExecutionStatus.RUNNING.name()) == 0) {
+            throw new BusinessException(ResultCode.PLAN_INVALID, "执行状态已变化，请刷新后重试");
+        }
+        // 步骤重新入队：WAITING_CONFIRM → PENDING 为受控重置，清除上一次挂起产生的输出
+        if (stepMapper.casStatus(step.getId(), ExecutionStatus.WAITING_CONFIRM.name(),
+                ExecutionStatus.PENDING.name()) == 0) {
+            throw new BusinessException(ResultCode.PLAN_INVALID, "步骤状态已变化，请刷新后重试");
+        }
+        LambdaUpdateWrapper<AgentStep> reset = new LambdaUpdateWrapper<AgentStep>()
+                .eq(AgentStep::getId, step.getId())
+                .set(AgentStep::getOutputData, null)
+                .set(AgentStep::getStartTime, null)
+                .set(AgentStep::getEndTime, null);
+        stepMapper.update(null, reset);
+
+        // 更新已落库计划：该步骤不再要求确认，避免重新调度时再次挂起
+        AgentPlan plan = JsonUtils.fromJson(execution.getExecutionPlan(), AgentPlan.class);
+        if (plan == null || plan.getSteps() == null) {
+            throw new BusinessException(ResultCode.PLAN_INVALID, "执行计划缺失，无法继续执行");
+        }
+        for (AgentStepPlan planStep : plan.getSteps()) {
+            if (step.getStepCode().equals(planStep.getStepId())) {
+                planStep.setNeedConfirm(false);
+                break;
+            }
+        }
+        AgentExecution patch = new AgentExecution();
+        patch.setId(execution.getId());
+        patch.setExecutionPlan(JsonUtils.toJson(plan));
+        executionMapper.updateById(patch);
+
+        statusCache.put(execution.getId(), ExecutionStatus.RUNNING.name());
+        agentMqProducer.publishExecute(execution.getId());
+        log.info("执行 {} 步骤 {} 已确认，重新入队继续执行", execution.getId(), step.getStepCode());
+    }
+
+    /** 拒绝执行：步骤取消，下游级联跳过，执行置 CANCELLED */
+    private void cancelAfterReject(AgentExecution execution, AgentStep step) {
+        AgentPlan plan = JsonUtils.fromJson(execution.getExecutionPlan(), AgentPlan.class);
+        if (plan == null || plan.getSteps() == null) {
+            throw new BusinessException(ResultCode.PLAN_INVALID, "执行计划缺失，无法取消下游步骤");
+        }
+        if (stepMapper.casStatus(step.getId(), ExecutionStatus.WAITING_CONFIRM.name(),
+                ExecutionStatus.CANCELLED.name()) == 0) {
+            throw new BusinessException(ResultCode.PLAN_INVALID, "步骤状态已变化，请刷新后重试");
+        }
+        LambdaUpdateWrapper<AgentStep> patch = new LambdaUpdateWrapper<AgentStep>()
+                .eq(AgentStep::getId, step.getId())
+                .set(AgentStep::getEndTime, LocalDateTime.now())
+                .set(AgentStep::getOutputData, JsonUtils.toJson(Map.of(
+                        "success", false,
+                        "message", "用户拒绝执行该敏感操作")));
+        stepMapper.update(null, patch);
+        step.setStatus(ExecutionStatus.CANCELLED.name());
+
+        Map<String, AgentStep> stepIndex = new LinkedHashMap<>();
+        for (AgentStep entity : stepMapper.selectByExecution(execution.getId())) {
+            stepIndex.put(entity.getStepCode(), entity);
+        }
+        ConcurrentMap<String, ExecutionStatus> statuses = new ConcurrentHashMap<>(statusesOf(plan, stepIndex));
+        statuses.put(step.getStepCode(), ExecutionStatus.CANCELLED);
+        skipBlockedSteps(plan, statuses, stepIndex);
+
+        finishExecution(execution.getId(), ExecutionStatus.CANCELLED,
+                buildFinalResult(plan, ExecutionStatus.CANCELLED, execution.getId()));
+        log.info("执行 {} 已被拒绝，相关步骤已取消", execution.getId());
     }
 
     private ExecutionSubmitVO toSubmitVO(AgentExecution execution) {

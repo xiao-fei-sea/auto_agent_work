@@ -8,6 +8,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.office.ai.dto.ConfirmDTO;
 import com.office.ai.dto.ExecuteDTO;
 import com.office.ai.dto.ExecutionQueryDTO;
 import com.office.ai.service.AgentExecutionService;
@@ -41,6 +42,14 @@ public class AgentExecutionController {
     @PreAuthorize("hasPermission('agent:execute')")
     public Result<ExecutionSubmitVO> execute(@RequestBody @Valid ExecuteDTO dto) {
         return Result.success("任务已提交，正在异步执行", executionService.submit(dto));
+    }
+
+    @Operation(summary = "人工确认敏感操作",
+            description = "确认后该步骤重新入队继续执行；拒绝则取消该步骤与执行，下游步骤置为跳过")
+    @PostMapping("/confirm/{executionId}")
+    @PreAuthorize("hasPermission('agent:confirm')")
+    public Result<ExecutionSubmitVO> confirm(@PathVariable Long executionId, @RequestBody @Valid ConfirmDTO dto) {
+        return Result.success("处理成功", executionService.confirm(executionId, dto));
     }
 
     @Operation(summary = "执行详情", description = "含执行概况、计划目标、各步骤状态与工具调用明细")

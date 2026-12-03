@@ -14,6 +14,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.office.ai.coordinator.Coordinator;
 import com.office.ai.cache.ExecutionStatusCache;
+import com.office.ai.dto.ConfirmDTO;
 import com.office.ai.dto.ExecuteDTO;
 import com.office.ai.dto.ExecutionQueryDTO;
 import com.office.ai.entity.AgentExecution;
@@ -135,6 +136,14 @@ public class AgentExecutionServiceImpl implements AgentExecutionService {
         Page<AgentExecution> page = executionMapper.selectPage(new Page<>(pageNum, pageSize), wrapper);
         List<ExecutionItemVO> list = page.getRecords().stream().map(this::toItemVO).toList();
         return PageResult.of(page.getTotal(), pageNum, pageSize, list);
+    }
+
+    @Override
+    public ExecutionSubmitVO confirm(Long executionId, ConfirmDTO dto) {
+        AgentExecution execution = requireVisible(executionId);
+        LoginUser loginUser = SecurityUtils.requireLogin();
+        return coordinator.confirm(loginUser, execution.getId(), Boolean.TRUE.equals(dto.getConfirmed()),
+                dto.getRemark());
     }
 
     /** 校验可见性：本人或超级管理员 */

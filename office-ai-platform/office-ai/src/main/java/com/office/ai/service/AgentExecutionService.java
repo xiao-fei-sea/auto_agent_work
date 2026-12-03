@@ -1,5 +1,6 @@
 package com.office.ai.service;
 
+import com.office.ai.dto.ConfirmDTO;
 import com.office.ai.dto.ExecuteDTO;
 import com.office.ai.dto.ExecutionQueryDTO;
 import com.office.ai.vo.ExecutionDetailVO;
@@ -22,4 +23,12 @@ public interface AgentExecutionService {
 
     /** 执行历史分页（当前用户，按创建时间倒序） */
     PageResult<ExecutionItemVO> page(ExecutionQueryDTO query);
+
+    /**
+     * 处理敏感操作的人工确认（W5.5.4）：确认后继续执行，拒绝则取消执行并跳过下游步骤。
+     *
+     * @param executionId 执行 ID
+     * @param dto         确认结论与备注
+     */
+    ExecutionSubmitVO confirm(Long executionId, ConfirmDTO dto);
 }
