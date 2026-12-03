@@ -38,6 +38,9 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     private static final String BEARER_PREFIX = "Bearer ";
 
+    /** 允许通过查询参数传 Token 的 SSE 路径前缀（W6.2.1） */
+    private static final String SSE_PATH_PREFIX = "/api/agent/stream/";
+
     private static final PathMatcher PATH_MATCHER = new AntPathMatcher();
 
     private final JwtUtils jwtUtils;
@@ -63,13 +66,21 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         }
 
         String header = request.getHeader("Authorization");
-        if (header == null || !header.startsWith(BEARER_PREFIX)) {
+        String token;
+        if (header != null && header.startsWith(BEARER_PREFIX)) {
+            token = header.substring(BEARER_PREFIX.length());
+        } else if (path.startsWith(SSE_PATH_PREFIX)) {
+            // EventSource 无法设置请求头，仅 SSE 路径允许通过查询参数传 Token（W6.2.1）
+            token = request.getParameter("token");
+        } else {
+            token = null;
+        }
+        if (token == null || token.isBlank()) {
             chain.doFilter(request, response);
             return;
         }
 
         try {
-            String token = header.substring(BEARER_PREFIX.length());
             if (!jwtUtils.validateToken(token)) {
                 writeUnauthorized(response);
                 return;
