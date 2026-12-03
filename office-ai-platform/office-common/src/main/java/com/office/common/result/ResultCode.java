@@ -16,6 +16,7 @@ public enum ResultCode {
     UNAUTHORIZED(401, "未登录或 Token 过期"),
     FORBIDDEN(403, "无权限"),
     NOT_FOUND(404, "资源不存在"),
+    CONFLICT(409, "数据冲突或已存在"),
     SERVER_ERROR(500, "服务器内部错误"),
 
     // ---------- 认证模块 1xxx ----------

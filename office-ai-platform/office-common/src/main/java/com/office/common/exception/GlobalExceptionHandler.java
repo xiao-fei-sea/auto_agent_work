@@ -4,6 +4,7 @@ import java.util.stream.Collectors;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
@@ -15,7 +16,9 @@ import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.context.request.async.AsyncRequestTimeoutException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import com.office.common.result.Result;
@@ -106,6 +109,30 @@ public class GlobalExceptionHandler {
     public Result<Void> handleAccessDenied(AccessDeniedException e) {
         log.warn("权限不足：{}", e.getMessage());
         return Result.error(ResultCode.FORBIDDEN);
+    }
+
+    /** 数据库约束冲突（唯一索引、外键等）：409 + 业务提示（W7.1.5） */
+    @ResponseStatus(HttpStatus.CONFLICT)
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    public Result<Void> handleDataIntegrity(DataIntegrityViolationException e) {
+        log.warn("数据库约束冲突：{}", e.getMostSpecificCause().getMessage());
+        return Result.error(ResultCode.CONFLICT, "数据重复或存在关联数据，请检查后重试");
+    }
+
+    /** 上传文件超过大小限制（W7.1.5）：与 multipart 配置的 20MB 保持一致 */
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    public Result<Void> handleMaxUploadSize(MaxUploadSizeExceededException e) {
+        log.warn("上传文件超过大小限制：{}", e.getMessage());
+        return Result.error(ResultCode.BAD_REQUEST, "上传文件超过大小限制（单文件最大 20MB）");
+    }
+
+    /** 异步请求超时（W7.1.5）：SSE 长连接超过容器超时时间 */
+    @ResponseStatus(HttpStatus.SERVICE_UNAVAILABLE)
+    @ExceptionHandler(AsyncRequestTimeoutException.class)
+    public Result<Void> handleAsyncTimeout(AsyncRequestTimeoutException e) {
+        log.warn("异步请求超时：{}", e.getMessage());
+        return Result.error(ResultCode.SERVER_ERROR, "请求处理超时，请重新发起");
     }
 
     /** 兜底：未知异常记录完整堆栈，返回 500 */
