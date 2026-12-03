@@ -46,6 +46,9 @@ public class AiProperties {
     /** 失败重试次数（不含首次） */
     private int maxRetries = 2;
 
+    /** 单个步骤（含工具调用）执行超时（毫秒），W5.4.2 支持 AGENT_TOOL_TIMEOUT_MS 覆盖 */
+    private int toolTimeoutMs = 30000;
+
     /**
      * 真实模型是否可用：开关打开且配置了密钥。
      */

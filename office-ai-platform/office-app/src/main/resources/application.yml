@@ -46,6 +46,8 @@ app:
     connect-timeout-ms: 5000
     read-timeout-ms: 60000
     max-retries: 2
+    # 单步骤（含工具调用）执行超时，超时计入失败并触发重试（W5.4.2）
+    tool-timeout-ms: ${AGENT_TOOL_TIMEOUT_MS:30000}
 
 # Knife4j 接口文档（W1.1.5）
 # 生产环境通过 application-prod.yml 覆盖：knife4j.enable=false

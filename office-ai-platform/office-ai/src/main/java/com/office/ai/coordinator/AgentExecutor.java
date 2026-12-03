@@ -18,6 +18,7 @@ import com.office.ai.agent.AgentRegistry;
 import com.office.ai.agent.AgentResult;
 import com.office.ai.agent.AgentStateMachine;
 import com.office.ai.agent.ExecutionStatus;
+import com.office.ai.config.AiProperties;
 import com.office.ai.entity.AgentExecution;
 import com.office.ai.entity.AgentStep;
 import com.office.ai.mapper.AgentStepMapper;
@@ -45,8 +46,8 @@ public class AgentExecutor {
 
     private static final Logger log = LoggerFactory.getLogger(AgentExecutor.class);
 
-    /** 单次步骤执行超时（毫秒） */
-    public static final long STEP_TIMEOUT_MS = 30_000L;
+    /** 单次步骤执行默认超时（毫秒），可由 {@code AGENT_TOOL_TIMEOUT_MS} 覆盖（W5.4.2） */
+    public static final long DEFAULT_STEP_TIMEOUT_MS = 30_000L;
 
     /** 单步骤最大执行次数（含首次） */
     public static final int MAX_ATTEMPTS = 3;
@@ -59,6 +60,9 @@ public class AgentExecutor {
 
     @Resource
     private AgentStepMapper stepMapper;
+
+    @Resource
+    private AiProperties aiProperties;
 
     @Resource(name = "agentStepExecutorPool")
     private ThreadPoolTaskExecutor agentStepExecutorPool;
@@ -112,15 +116,16 @@ public class AgentExecutor {
     // ---------------- 超时与身份绑定 ----------------
 
     private AgentResult invoke(AgentContext context, LoginUser loginUser, AgentStepPlan planStep) {
+        long timeoutMs = stepTimeoutMs();
         Future<AgentResult> future = agentStepExecutorPool.submit(() -> AgentSecurityContext.callAs(loginUser,
                 () -> agentRegistry.get(planStep.getAgent()).execute(context)));
         try {
-            return future.get(STEP_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+            return future.get(timeoutMs, TimeUnit.MILLISECONDS);
         } catch (TimeoutException e) {
             future.cancel(true);
-            log.warn("步骤 {} 执行超时（{} 秒）", planStep.getStepId(), STEP_TIMEOUT_MS / 1000);
+            log.warn("步骤 {} 执行超时（{} 秒）", planStep.getStepId(), timeoutMs / 1000);
             return AgentResult.fail(ResultCode.SERVER_ERROR.getCode(),
-                    "步骤执行超时（" + STEP_TIMEOUT_MS / 1000 + " 秒）");
+                    "步骤执行超时（" + timeoutMs / 1000 + " 秒）");
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             future.cancel(true);
@@ -213,6 +218,12 @@ public class AgentExecutor {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
+    }
+
+    /** 读取可配置的步骤超时，未配置或配置非法时取默认值 */
+    private long stepTimeoutMs() {
+        Integer configured = aiProperties.getToolTimeoutMs();
+        return configured == null || configured <= 0 ? DEFAULT_STEP_TIMEOUT_MS : configured;
     }
 
     // ---------------- 上下文组装 ----------------
