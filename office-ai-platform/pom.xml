@@ -94,6 +94,16 @@
     <build>
         <pluginManagement>
             <plugins>
+                <!-- 编译保留方法参数名（W7.2.3）：@PathVariable/@RequestParam 未显式命名时依赖该信息，
+                     缺少时会抛 "parameter name information not available"；属性 maven.compiler.parameters
+                     在单模块构建时偶发不生效，这里显式固定 -->
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-compiler-plugin</artifactId>
+                    <configuration>
+                        <parameters>true</parameters>
+                    </configuration>
+                </plugin>
                 <plugin>
                     <groupId>org.springframework.boot</groupId>
                     <artifactId>spring-boot-maven-plugin</artifactId>
