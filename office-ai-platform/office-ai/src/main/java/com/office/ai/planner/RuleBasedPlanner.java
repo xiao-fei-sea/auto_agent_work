@@ -78,7 +78,7 @@ public class RuleBasedPlanner {
             "(?:发给|发送给|告诉|提醒)\\s*([\\u4e00-\\u9fa5]{2,4}(?:、[\\u4e00-\\u9fa5]{2,4})*)");
 
     private static final Pattern NOTIFY_GIVE = Pattern.compile(
-            "给\\s*([\\u4e00-\\u9fa5]{2,4}(?:、[\\u4e00-\\u9fa5]{2,4})*)\\s*(?:发送|发)?\\s*通知");
+            "给\\s*([\\u4e00-\\u9fa5]{2,4}?(?:、[\\u4e00-\\u9fa5]{2,4})*)\\s*(?:发送|发)?\\s*通知");
 
     /**
      * 生成规则计划。

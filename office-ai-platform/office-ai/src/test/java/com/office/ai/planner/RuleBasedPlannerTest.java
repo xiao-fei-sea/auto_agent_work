@@ -103,6 +103,16 @@ class RuleBasedPlannerTest {
     }
 
     @Test
+    @DisplayName("给某人发送通知时接收人只取姓名，不含动词（W5.6.3 修复）")
+    void notificationReceiverWithoutVerb() {
+        AgentPlan plan = planner.plan("给张三发送通知 主题 项目评审会 内容 本周五下午两点开会");
+
+        AgentStepPlan notification = plan.getSteps().get(0);
+        assertEquals("SEND_NOTIFICATION", notification.getAction());
+        assertEquals(List.of("张三"), notification.getParams().get("receiverNames"));
+    }
+
+    @Test
     @DisplayName("无法识别的需求返回 2001")
     void unsupportedRequestRejected() {
         BusinessException e = assertThrows(BusinessException.class, () -> planner.plan("今天天气怎么样"));
