@@ -18,6 +18,7 @@ import com.office.ai.llm.LlmClient;
 import com.office.ai.mapper.AgentMessageMapper;
 import com.office.ai.mapper.AgentSessionMapper;
 import com.office.ai.service.AgentSessionService;
+import com.office.ai.support.SessionMemoryStore;
 import com.office.ai.vo.MessageVO;
 import com.office.ai.vo.SessionVO;
 import com.office.common.exception.BusinessException;
@@ -46,6 +47,9 @@ public class AgentSessionServiceImpl implements AgentSessionService {
 
     @Resource
     private LlmClient llmClient;
+
+    @Resource
+    private SessionMemoryStore memoryStore;
 
     @Override
     public SessionVO create(String title) {
@@ -94,6 +98,8 @@ public class AgentSessionServiceImpl implements AgentSessionService {
     public void delete(Long id) {
         requireOwned(id);
         sessionMapper.deleteById(id);
+        // 同步清理短期记忆，避免已删除会话的上下文残留
+        memoryStore.clear(id);
     }
 
     @Override

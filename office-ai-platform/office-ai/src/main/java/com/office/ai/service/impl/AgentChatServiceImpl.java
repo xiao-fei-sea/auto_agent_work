@@ -22,6 +22,8 @@ import com.office.ai.service.AgentSessionService;
 import com.office.ai.support.ChatPrompts;
 import com.office.ai.support.JsonUtils;
 import com.office.ai.support.OfflineAssistant;
+import com.office.ai.support.SessionMemoryStore;
+import com.office.ai.support.SessionMemoryStore.MemoryMessage;
 import com.office.ai.tool.ToolContext;
 import com.office.ai.tool.ToolRegistry;
 import com.office.ai.vo.ChatVO;
@@ -65,6 +67,9 @@ public class AgentChatServiceImpl implements AgentChatService {
     @Resource
     private OfflineAssistant offlineAssistant;
 
+    @Resource
+    private SessionMemoryStore memoryStore;
+
     @Override
     public ChatVO chat(ChatDTO dto) {
         LoginUser loginUser = SecurityUtils.requireLogin();
@@ -76,8 +81,9 @@ public class AgentChatServiceImpl implements AgentChatService {
             sessionService.requireOwned(sessionId);
         }
 
-        List<MessageVO> history = sessionService.messages(sessionId);
+        List<MemoryMessage> history = loadHistory(sessionId);
         sessionService.saveMessage(sessionId, "USER", content, estimateTokens(content));
+        memoryStore.append(sessionId, "user", content);
 
         ToolContext context = buildContext(loginUser, sessionId);
         ChatVO vo = new ChatVO();
@@ -111,18 +117,35 @@ public class AgentChatServiceImpl implements AgentChatService {
         }
 
         Long messageId = sessionService.saveMessage(sessionId, "ASSISTANT", vo.getReply(), tokens);
+        memoryStore.append(sessionId, "assistant", vo.getReply());
         vo.setMessageId(messageId);
         return vo;
     }
 
+    /** 优先读 Redis 会话记忆，未命中时回源数据库并回填 */
+    private List<MemoryMessage> loadHistory(Long sessionId) {
+        List<MemoryMessage> cached = memoryStore.load(sessionId);
+        if (!cached.isEmpty()) {
+            return cached;
+        }
+        List<MessageVO> messages = sessionService.messages(sessionId);
+        int from = Math.max(0, messages.size() - MAX_HISTORY);
+        List<MemoryMessage> history = messages.subList(from, messages.size()).stream()
+                .filter(message -> StringUtils.hasText(message.getContent()))
+                .map(message -> new MemoryMessage(message.getRole().toLowerCase(), message.getContent()))
+                .toList();
+        memoryStore.backfill(sessionId, history);
+        return history;
+    }
+
     /** 模型分支：最多 5 轮工具交互 */
-    private ModelReply chatWithModel(String content, List<MessageVO> history, ToolContext context) {
+    private ModelReply chatWithModel(String content, List<MemoryMessage> history, ToolContext context) {
         List<LlmMessage> messages = new ArrayList<>();
         messages.add(LlmMessage.system(ChatPrompts.SYSTEM));
         int from = Math.max(0, history.size() - MAX_HISTORY);
-        for (MessageVO message : history.subList(from, history.size())) {
-            if (StringUtils.hasText(message.getContent())) {
-                messages.add(new LlmMessage(message.getRole().toLowerCase(), message.getContent()));
+        for (MemoryMessage message : history.subList(from, history.size())) {
+            if (StringUtils.hasText(message.content())) {
+                messages.add(new LlmMessage(message.role(), message.content()));
             }
         }
         messages.add(LlmMessage.user(content));
