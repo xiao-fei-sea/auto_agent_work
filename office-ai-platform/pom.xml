@@ -28,6 +28,8 @@
         <java.version>17</java.version>
         <maven.compiler.source>17</maven.compiler.source>
         <maven.compiler.target>17</maven.compiler.target>
+        <!-- 保留方法参数名，@RequestParam/@PathVariable 可省略显式名称（等价 spring-boot-starter-parent 默认行为） -->
+        <maven.compiler.parameters>true</maven.compiler.parameters>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <spring-boot.version>3.3.5</spring-boot.version>
         <knife4j.version>4.5.0</knife4j.version>
