@@ -25,6 +25,7 @@ import com.office.ai.planner.AgentStepPlan;
 import com.office.ai.support.AgentSecurityContext;
 import com.office.ai.support.JsonUtils;
 import com.office.ai.tool.ToolContext;
+import com.office.common.exception.BusinessException;
 import com.office.common.result.ResultCode;
 import com.office.common.security.LoginUser;
 
@@ -135,7 +136,8 @@ public class AgentExecutor {
     // ---------------- 状态流转与落库 ----------------
 
     private void markRunning(AgentStep step, int retryCount) {
-        ExecutionStatus current = ExecutionStatus.of(step.getStatus());
+        String expect = step.getStatus();
+        ExecutionStatus current = ExecutionStatus.of(expect);
         if (current == ExecutionStatus.PENDING) {
             AgentStateMachine.transit(current.name(), ExecutionStatus.RUNNING.name());
         } else if (current == ExecutionStatus.FAILED || current == ExecutionStatus.RETRYING) {
@@ -144,8 +146,13 @@ public class AgentExecutor {
             }
             AgentStateMachine.transit(ExecutionStatus.RETRYING.name(), ExecutionStatus.RUNNING.name());
         } else if (current != ExecutionStatus.RUNNING) {
-            throw new com.office.common.exception.BusinessException(ResultCode.SERVER_ERROR,
+            throw new BusinessException(ResultCode.SERVER_ERROR,
                     "步骤 " + step.getStepCode() + " 状态不允许执行：" + step.getStatus());
+        }
+        // 统一 CAS（W5.3.3）：状态已被并发修改时放弃执行，避免覆盖他人结果
+        if (stepMapper.casStatus(step.getId(), expect, ExecutionStatus.RUNNING.name()) == 0) {
+            throw new BusinessException(ResultCode.SERVER_ERROR,
+                    "步骤 " + step.getStepCode() + " 状态已被并发修改，放弃执行");
         }
         step.setStatus(ExecutionStatus.RUNNING.name());
         step.setRetryCount(retryCount);
@@ -158,12 +165,15 @@ public class AgentExecutor {
     /** 失败后进入重试：RUNNING → FAILED → RETRYING，保证流转合法 */
     private void markRetrying(AgentStep step) {
         AgentStateMachine.transit(ExecutionStatus.RUNNING.name(), ExecutionStatus.FAILED.name());
+        if (stepMapper.casStatus(step.getId(), ExecutionStatus.RUNNING.name(), ExecutionStatus.FAILED.name()) == 0) {
+            log.warn("步骤 {} 状态已变更，跳过重试标记", step.getStepCode());
+            return;
+        }
         step.setStatus(ExecutionStatus.FAILED.name());
-        stepMapper.updateById(step);
 
         AgentStateMachine.transit(ExecutionStatus.FAILED.name(), ExecutionStatus.RETRYING.name());
+        stepMapper.casStatus(step.getId(), ExecutionStatus.FAILED.name(), ExecutionStatus.RETRYING.name());
         step.setStatus(ExecutionStatus.RETRYING.name());
-        stepMapper.updateById(step);
     }
 
     private void persistResult(AgentStep step, AgentResult result) {
@@ -174,16 +184,19 @@ public class AgentExecutor {
         output.put("data", result.getData());
         step.setOutputData(JsonUtils.toJson(output));
 
+        ExecutionStatus target;
         if (result.isNeedConfirm()) {
-            AgentStateMachine.transit(step.getStatus(), ExecutionStatus.WAITING_CONFIRM.name());
-            step.setStatus(ExecutionStatus.WAITING_CONFIRM.name());
+            target = ExecutionStatus.WAITING_CONFIRM;
         } else if (result.isSuccess()) {
-            AgentStateMachine.transit(step.getStatus(), ExecutionStatus.SUCCESS.name());
-            step.setStatus(ExecutionStatus.SUCCESS.name());
+            target = ExecutionStatus.SUCCESS;
         } else {
-            AgentStateMachine.transit(step.getStatus(), ExecutionStatus.FAILED.name());
-            step.setStatus(ExecutionStatus.FAILED.name());
+            target = ExecutionStatus.FAILED;
         }
+        AgentStateMachine.transit(step.getStatus(), target.name());
+        if (stepMapper.casStatus(step.getId(), step.getStatus(), target.name()) == 0) {
+            log.warn("步骤 {} 状态已变更，结果仅落库输出数据", step.getStepCode());
+        }
+        step.setStatus(target.name());
         stepMapper.updateById(step);
     }
 

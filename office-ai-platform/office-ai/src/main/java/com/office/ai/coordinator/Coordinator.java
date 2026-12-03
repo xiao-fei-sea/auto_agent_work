@@ -288,9 +288,16 @@ public class Coordinator {
                 failed.add(code);
                 AgentStep entity = stepIndex.get(code);
                 if (entity != null) {
-                    changeStepStatus(entity, ExecutionStatus.SKIPPED);
-                    entity.setEndTime(LocalDateTime.now());
-                    stepMapper.updateById(entity);
+                    String expect = entity.getStatus();
+                    AgentStateMachine.transit(expect, ExecutionStatus.SKIPPED.name());
+                    if (stepMapper.casStatus(entity.getId(), expect, ExecutionStatus.SKIPPED.name()) > 0) {
+                        entity.setStatus(ExecutionStatus.SKIPPED.name());
+                        entity.setEndTime(LocalDateTime.now());
+                        AgentStep patch = new AgentStep();
+                        patch.setId(entity.getId());
+                        patch.setEndTime(entity.getEndTime());
+                        stepMapper.updateById(patch);
+                    }
                 }
                 changed = true;
             }
@@ -344,23 +351,27 @@ public class Coordinator {
         log.info("执行 {} 结束，最终状态 {}", executionId, finalStatus);
     }
 
-    /** 状态机校验后更新步骤状态（仅改内存实体，落库由调用方完成） */
-    private void changeStepStatus(AgentStep entity, ExecutionStatus target) {
-        AgentStateMachine.transit(entity.getStatus(), target.name());
-        entity.setStatus(target.name());
-    }
-
     // ---------------- 执行状态与结果汇总 ----------------
-
     private void markRunning(Long executionId) {
         AgentExecution execution = executionMapper.selectById(executionId);
         if (execution == null) {
             return;
         }
+        ExecutionStatus current = ExecutionStatus.of(execution.getStatus());
+        if (current == ExecutionStatus.RUNNING) {
+            // 多轮推进时已是运行态，无需重复流转
+            statusCache.put(executionId, ExecutionStatus.RUNNING.name());
+            return;
+        }
         AgentStateMachine.transit(execution.getStatus(), ExecutionStatus.RUNNING.name());
+        if (executionMapper.casStatus(executionId, execution.getStatus(), ExecutionStatus.RUNNING.name()) == 0) {
+            log.warn("执行 {} 状态已被并发修改，跳过运行态标记", executionId);
+            return;
+        }
+        // 仅首次进入运行态记录开始时间
         LambdaUpdateWrapper<AgentExecution> wrapper = new LambdaUpdateWrapper<AgentExecution>()
                 .eq(AgentExecution::getId, executionId)
-                .set(AgentExecution::getStatus, ExecutionStatus.RUNNING.name())
+                .isNull(AgentExecution::getStartTime)
                 .set(AgentExecution::getStartTime, LocalDateTime.now());
         executionMapper.update(null, wrapper);
         statusCache.put(executionId, ExecutionStatus.RUNNING.name());
@@ -406,7 +417,18 @@ public class Coordinator {
         if (execution == null) {
             return;
         }
-        AgentStateMachine.transit(execution.getStatus(), target.name());
+        ExecutionStatus current = ExecutionStatus.of(execution.getStatus());
+        if (current == null) {
+            return;
+        }
+        if (current != target) {
+            AgentStateMachine.transit(current.name(), target.name());
+            // 统一 CAS（W5.3.3）：状态已被并发修改时不覆盖他人结果
+            if (executionMapper.casStatus(executionId, current.name(), target.name()) == 0) {
+                log.warn("执行 {} 当前状态与期望不一致，跳过收尾", executionId);
+                return;
+            }
+        }
 
         int total = 0;
         int success = 0;
