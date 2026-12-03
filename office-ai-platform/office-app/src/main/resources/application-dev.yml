@@ -41,3 +41,12 @@ spring:
 logging:
   level:
     com.office: debug
+
+# Flowable 工作流（W6.1.1）：首次启动自动建 ACT_* 表，关闭异步执行器与未使用的 IDM
+flowable:
+  database-schema-update: true
+  async-executor-activate: false
+  idm:
+    enabled: false
+  # 自动部署 classpath:/processes/ 下的 BPMN 定义（W6.1.2）
+  check-process-definitions: true

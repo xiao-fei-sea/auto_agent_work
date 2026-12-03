@@ -20,6 +20,11 @@
             <artifactId>office-common</artifactId>
             <version>${project.version}</version>
         </dependency>
-        <!-- Flowable 依赖在 W6.1 第 6 周集成（需先验证与 Spring Boot 3 的版本兼容性） -->
+        <!-- Flowable 7.0.1（W6.1.1）：流程引擎与 Spring Boot 3.3 兼容 -->
+        <dependency>
+            <groupId>org.flowable</groupId>
+            <artifactId>flowable-spring-boot-starter-process</artifactId>
+            <version>7.0.1</version>
+        </dependency>
     </dependencies>
 </project>
