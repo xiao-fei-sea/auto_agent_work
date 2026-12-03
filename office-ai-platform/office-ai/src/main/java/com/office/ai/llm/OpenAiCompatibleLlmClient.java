@@ -97,6 +97,9 @@ public class OpenAiCompatibleLlmClient implements LlmClient {
                 if (e.getStatusCode().is4xxClientError() && e.getStatusCode().value() != 429) {
                     break;
                 }
+            } catch (BusinessException e) {
+                // 模型返回 200 但内容非法（2008），直接上抛由上层降级，不当作网络错误重试
+                throw e;
             } catch (Exception e) {
                 lastError = e;
                 log.warn("模型调用异常（第 {}/{} 次）：{}", attempt, attempts, e.getMessage());
@@ -161,8 +164,16 @@ public class OpenAiCompatibleLlmClient implements LlmClient {
         return payload;
     }
 
-    private LlmChatResponse parse(String response) throws Exception {
-        JsonNode root = objectMapper.readTree(response);
+    private LlmChatResponse parse(String response) {
+        if (!StringUtils.hasText(response)) {
+            throw new BusinessException(ResultCode.MODEL_OUTPUT_INVALID, "模型未返回内容");
+        }
+        JsonNode root;
+        try {
+            root = objectMapper.readTree(response);
+        } catch (Exception e) {
+            throw new BusinessException(ResultCode.MODEL_OUTPUT_INVALID, "模型返回内容不是合法 JSON");
+        }
         JsonNode choices = root.path("choices");
         if (!choices.isArray() || choices.isEmpty()) {
             throw new BusinessException(ResultCode.MODEL_OUTPUT_INVALID, "模型未返回有效结果");
