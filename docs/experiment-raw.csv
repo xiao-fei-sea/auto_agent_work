@@ -1,0 +1,32 @@
+﻿"caseId","category","type","user","submitCode","planSuccess","executionId","finalStatus","stepCount","successSteps","failedSteps","toolCalls","maxRetry","needConfirm","durationMs","sseFirstEventMs","note"
+"E01","简单创建","execute","admin","200","True","66","SUCCESS","3","3","0","2","0","False","308","25",
+"E02","简单创建","execute","admin","200","True","67","SUCCESS","2","2","0","1","0","False","259","16",
+"E03","简单创建","execute","admin","200","True","68","SUCCESS","2","2","0","1","0","False","227","12",
+"E04","简单创建","execute","admin","200","True","69","WAITING_CONFIRM","3","1","0","1","0","True","769","26",
+"E05","简单创建","execute","admin","200","True","70","SUCCESS","2","2","0","1","0","False","251","19",
+"E06","任务分配","execute","admin","200","True","71","SUCCESS","2","2","0","1","0","False","229","14",
+"E07","任务分配","execute","admin","200","True","72","SUCCESS","2","2","0","1","0","False","242","15",
+"E08","任务分配","execute","admin","200","True","73","SUCCESS","2","2","0","1","0","False","234","13",
+"E09","任务分配","execute","admin","200","True","74","FAILED","0","0","0","0","0","False","98","26","请说明任务标题，例如：创建任务 项目评审 负责人张三 本周五截止"
+"E10","任务分配","execute","admin","200","True","75","SUCCESS","2","2","0","1","0","False","249","18",
+"E11","创建会议","execute","admin","200","True","76","SUCCESS","2","2","0","1","0","False","241","14",
+"E12","创建会议","execute","admin","200","True","77","FAILED","0","0","0","0","0","False","89","19","暂时无法拆解该需求，当前支持：创建/查询任务、创建/查询日程、搜索/总结文件、发送通知"
+"E13","创建会议","execute","admin","200","True","78","SUCCESS","2","2","0","1","0","False","225","12",
+"E14","创建会议","execute","admin","200","True","79","FAILED","0","0","0","0","0","False","118","43","暂时无法拆解该需求，当前支持：创建/查询任务、创建/查询日程、搜索/总结文件、发送通知"
+"E15","文件摘要","chat","admin","200","True",,"REPLIED",,,,,,"False","68",,"未找到匹配的文件。"
+"E16","文件摘要","chat","admin","200","True",,"REPLIED",,,,,,"False","60",,"未找到匹配的文件。"
+"E17","文件摘要","chat","admin","200","True",,"REPLIED",,,,,,"False","69",,"操作未完成：未找到文件：最近上传"
+"E18","文件摘要","chat","admin","200","True",,"REPLIED",,,,,,"False","66",,"当前处于离线规则引擎模式（未配置模型密钥），我可以帮你：
+1. 创建 / 查询任务，如「帮我创建任务 项目评审 负责人张"
+"E19","多 Agent","execute","admin","200","True","80","WAITING_CONFIRM","3","1","0","1","0","True","721","24",
+"E20","多 Agent","execute","admin","200","True","81","WAITING_CONFIRM","3","1","0","1","0","True","710","22",
+"E21","多 Agent","execute","admin","200","True","82","FAILED","0","0","0","0","0","False","80","20","暂时无法拆解该需求，当前支持：创建/查询任务、创建/查询日程、搜索/总结文件、发送通知"
+"E22","多 Agent","execute","admin","200","True","83","SUCCESS","3","3","0","2","0","False","246","19",
+"E23","多步审批","approvalSubmit","admin","200","True",,"RUNNING",,,,,,"False","80",,"approvalId=8"
+"E24","多步审批","approvalHandle","admin","200","True",,"APPROVED",,,,,,"False","133",,"approvalId=8"
+"E25","多步审批","approvalSubmit","admin","200","True",,"RUNNING",,,,,,"False","83",,"approvalId=9"
+"E26","多步审批","approvalHandle","admin","200","True",,"REJECTED",,,,,,"False","158",,"approvalId=9"
+"E27","模拟失败","execute","admin","200","True","84","FAILED","2","0","1","3","2","False","2707","12","未找到员工：不存在的人"
+"E28","模拟失败","execute","admin","200","True","85","FAILED","0","0","0","0","0","False","79","18","暂时无法拆解该需求，当前支持：创建/查询任务、创建/查询日程、搜索/总结文件、发送通知"
+"E29","未授权操作","execute","zhangsan","200","True","86","FAILED","2","0","1","3","2","False","2710","13","只能将任务分配给本部门成员"
+"E30","未授权操作","api","zhangsan","403","True",,"HTTP_403",,,,,,"False","28",,"expect=403"
