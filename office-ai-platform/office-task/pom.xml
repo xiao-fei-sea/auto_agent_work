@@ -20,5 +20,11 @@
             <artifactId>office-common</artifactId>
             <version>${project.version}</version>
         </dependency>
+        <!-- 查询创建人/负责人姓名与校验部门，复用系统模块的用户/部门 Mapper（W2.2） -->
+        <dependency>
+            <groupId>com.office</groupId>
+            <artifactId>office-system</artifactId>
+            <version>${project.version}</version>
+        </dependency>
     </dependencies>
 </project>

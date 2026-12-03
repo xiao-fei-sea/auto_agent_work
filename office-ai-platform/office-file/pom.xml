@@ -20,5 +20,11 @@
             <artifactId>office-common</artifactId>
             <version>${project.version}</version>
         </dependency>
+        <!-- 查询上传人姓名（W2.4） -->
+        <dependency>
+            <groupId>com.office</groupId>
+            <artifactId>office-system</artifactId>
+            <version>${project.version}</version>
+        </dependency>
     </dependencies>
 </project>
