@@ -22,6 +22,7 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.office.ai.agent.AgentResult;
 import com.office.ai.agent.AgentStateMachine;
 import com.office.ai.agent.ExecutionStatus;
+import com.office.ai.cache.ExecutionStatusCache;
 import com.office.ai.entity.AgentExecution;
 import com.office.ai.entity.AgentStep;
 import com.office.ai.mapper.AgentExecutionMapper;
@@ -82,6 +83,9 @@ public class Coordinator {
 
     @Resource
     private AgentMqProducer agentMqProducer;
+
+    @Resource
+    private ExecutionStatusCache statusCache;
 
     @Resource(name = "agentExecutorPool")
     private ThreadPoolTaskExecutor agentExecutorPool;
@@ -340,6 +344,7 @@ public class Coordinator {
                 .set(AgentExecution::getStatus, ExecutionStatus.RUNNING.name())
                 .set(AgentExecution::getStartTime, LocalDateTime.now());
         executionMapper.update(null, wrapper);
+        statusCache.put(executionId, ExecutionStatus.RUNNING.name());
     }
 
     /** 计划阶段失败：先进入 RUNNING 再置 FAILED，保证状态流转合法 */
@@ -406,6 +411,7 @@ public class Coordinator {
         }
         executionMapper.update(null, wrapper);
         executionMapper.updateCounters(executionId, total, success, failed);
+        statusCache.put(executionId, target.name());
     }
 
     private String buildFinalResult(AgentPlan plan, ExecutionStatus finalStatus, Long executionId) {

@@ -13,6 +13,7 @@ import org.springframework.util.StringUtils;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.office.ai.coordinator.Coordinator;
+import com.office.ai.cache.ExecutionStatusCache;
 import com.office.ai.dto.ExecuteDTO;
 import com.office.ai.dto.ExecutionQueryDTO;
 import com.office.ai.entity.AgentExecution;
@@ -64,6 +65,9 @@ public class AgentExecutionServiceImpl implements AgentExecutionService {
     @Resource
     private AgentToolCallMapper toolCallMapper;
 
+    @Resource
+    private ExecutionStatusCache statusCache;
+
     @Override
     public ExecutionSubmitVO submit(ExecuteDTO dto) {
         LoginUser loginUser = SecurityUtils.requireLogin();
@@ -81,7 +85,9 @@ public class AgentExecutionServiceImpl implements AgentExecutionService {
         vo.setId(execution.getId());
         vo.setExecutionNo(execution.getExecutionNo());
         vo.setUserRequest(execution.getUserRequest());
-        vo.setStatus(execution.getStatus());
+        // 轮询快路径：优先读状态缓存，未命中回源数据库（W5.3.1）
+        String cachedStatus = statusCache.get(execution.getId());
+        vo.setStatus(cachedStatus == null ? execution.getStatus() : cachedStatus);
         vo.setTotalSteps(execution.getTotalSteps());
         vo.setSuccessSteps(execution.getSuccessSteps());
         vo.setFailedSteps(execution.getFailedSteps());
