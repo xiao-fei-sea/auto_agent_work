@@ -47,5 +47,11 @@
             <artifactId>office-workflow</artifactId>
             <version>${project.version}</version>
         </dependency>
+        <!-- 单元测试（W4.2.6）：Planner、计划校验、Agent 调度等纯逻辑测试 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 </project>
