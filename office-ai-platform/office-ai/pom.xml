@@ -20,7 +20,32 @@
             <artifactId>office-common</artifactId>
             <version>${project.version}</version>
         </dependency>
-        <!-- Spring AI 依赖在 W3.1（第 3 周）集成：需锁定与 Spring Boot 3 兼容的 1.x 版本线 -->
-        <!-- RabbitMQ 依赖在 W5.1（第 5 周）集成 -->
+        <!-- 工具层复用真实业务 Service，避免 AI 模块重复实现业务逻辑（架构设计 2.2） -->
+        <dependency>
+            <groupId>com.office</groupId>
+            <artifactId>office-system</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.office</groupId>
+            <artifactId>office-task</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.office</groupId>
+            <artifactId>office-schedule</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.office</groupId>
+            <artifactId>office-file</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <!-- 审批与通知工具（W6.1.5）复用工作流模块 -->
+        <dependency>
+            <groupId>com.office</groupId>
+            <artifactId>office-workflow</artifactId>
+            <version>${project.version}</version>
+        </dependency>
     </dependencies>
 </project>
