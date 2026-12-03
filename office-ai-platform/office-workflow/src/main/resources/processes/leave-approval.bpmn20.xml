@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:flowable="http://flowable.org/bpmn"
+             targetNamespace="http://www.office.com/workflow">
+    <!-- 请假审批（W6.1.2）：审批人由流程变量 approverId 指定，approved 决定通过或驳回 -->
+    <process id="leaveApproval" name="请假审批" isExecutable="true">
+        <startEvent id="start" name="发起请假"/>
+        <sequenceFlow id="flowStart" sourceRef="start" targetRef="approveTask"/>
+
+        <userTask id="approveTask" name="部门负责人审批" flowable:assignee="${approverId}"/>
+        <sequenceFlow id="flowDecision" sourceRef="approveTask" targetRef="decision"/>
+
+        <exclusiveGateway id="decision" name="审批结论"/>
+        <sequenceFlow id="flowApproved" sourceRef="decision" targetRef="approvedEnd">
+            <conditionExpression xsi:type="tFormalExpression"><![CDATA[${approved == true}]]></conditionExpression>
+        </sequenceFlow>
+        <sequenceFlow id="flowRejected" sourceRef="decision" targetRef="rejectedEnd">
+            <conditionExpression xsi:type="tFormalExpression"><![CDATA[${approved == false}]]></conditionExpression>
+        </sequenceFlow>
+
+        <endEvent id="approvedEnd" name="准假"/>
+        <endEvent id="rejectedEnd" name="驳回"/>
+    </process>
+</definitions>
