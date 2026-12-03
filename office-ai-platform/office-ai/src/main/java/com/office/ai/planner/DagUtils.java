@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import com.office.ai.agent.ExecutionStatus;
 import com.office.common.exception.BusinessException;
 import com.office.common.result.ResultCode;
 
@@ -117,6 +118,63 @@ public final class DagUtils {
             }
         }
         return result;
+    }
+
+    /**
+     * 可执行步骤（W4.4.2）：自身 PENDING 且全部依赖已 SUCCESS。
+     *
+     * @param statusMap 步骤编码 → 当前状态，缺省视为 PENDING
+     */
+    public static List<AgentStepPlan> readySteps(Collection<AgentStepPlan> steps,
+                                                 Map<String, ExecutionStatus> statusMap) {
+        List<AgentStepPlan> ready = new ArrayList<>();
+        if (steps == null) {
+            return ready;
+        }
+        Map<String, ExecutionStatus> statuses = statusMap == null ? Map.of() : statusMap;
+        for (AgentStepPlan step : steps) {
+            if (step == null || step.getStepId() == null) {
+                continue;
+            }
+            if (statuses.getOrDefault(step.getStepId(), ExecutionStatus.PENDING) != ExecutionStatus.PENDING) {
+                continue;
+            }
+            boolean dependenciesDone = true;
+            for (String dependency : step.getDependsOn() == null ? List.<String>of() : step.getDependsOn()) {
+                if (statuses.getOrDefault(dependency, ExecutionStatus.PENDING) != ExecutionStatus.SUCCESS) {
+                    dependenciesDone = false;
+                    break;
+                }
+            }
+            if (dependenciesDone) {
+                ready.add(step);
+            }
+        }
+        return ready;
+    }
+
+    /**
+     * 被阻塞步骤（W4.4.2）：上游处于 FAILED / SKIPPED 的 PENDING 步骤，应直接置 SKIPPED。
+     *
+     * @param failedSet 已失败或已跳过的步骤编码
+     */
+    public static Set<String> blockedSteps(Collection<AgentStepPlan> steps, Set<String> failedSet) {
+        Set<String> blocked = new LinkedHashSet<>();
+        if (steps == null || failedSet == null || failedSet.isEmpty()) {
+            return blocked;
+        }
+        for (AgentStepPlan step : steps) {
+            if (step == null || step.getStepId() == null || step.getDependsOn() == null) {
+                continue;
+            }
+            for (String dependency : step.getDependsOn()) {
+                if (failedSet.contains(dependency)) {
+                    blocked.add(step.getStepId());
+                    break;
+                }
+            }
+        }
+        return blocked;
     }
 
     /** 深度优先染色：0 未访问 1 访问中 2 已完成，返回 true 表示发现环 */
