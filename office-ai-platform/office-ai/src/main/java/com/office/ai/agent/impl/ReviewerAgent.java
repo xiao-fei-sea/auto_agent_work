@@ -1,5 +1,6 @@
 package com.office.ai.agent.impl;
 
+import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -17,6 +18,7 @@ import com.office.ai.llm.LlmChatRequest;
 import com.office.ai.llm.LlmChatResponse;
 import com.office.ai.llm.LlmClient;
 import com.office.ai.llm.LlmMessage;
+import com.office.ai.support.DateTextParser;
 import com.office.ai.support.JsonUtils;
 import com.office.common.exception.BusinessException;
 import com.office.common.result.ResultCode;
@@ -205,7 +207,7 @@ public class ReviewerAgent implements OfficeAgent {
                 }
                 String expectedStart = text(data.get("startTime"));
                 if (StringUtils.hasText(expectedStart) && schedule.getStartTime() != null
-                        && !expectedStart.equals(schedule.getStartTime().format(FORMATTER))) {
+                        && !sameMinute(schedule.getStartTime(), expectedStart)) {
                     issues.add("日程开始时间不一致（期望 " + expectedStart
                             + "，实际 " + schedule.getStartTime().format(FORMATTER) + "）");
                 }
@@ -221,8 +223,16 @@ public class ReviewerAgent implements OfficeAgent {
         return check;
     }
 
-    private Long toLong(Object value) {
-        if (value == null) {
+    /** 时间一致性：容忍「yyyy-MM-dd HH:mm」与「yyyy-MM-dd HH:mm:ss」等格式差异，按分钟比较 */
+    private boolean sameMinute(LocalDateTime actual, String expected) {
+        LocalDateTime parsed = DateTextParser.parseDateTime(expected, actual.toLocalTime());
+        if (parsed == null) {
+            return true;
+        }
+        return actual.withSecond(0).withNano(0).equals(parsed.withSecond(0).withNano(0));
+    }
+
+    private Long toLong(Object value) {        if (value == null) {
             return null;
         }
         if (value instanceof Number number) {

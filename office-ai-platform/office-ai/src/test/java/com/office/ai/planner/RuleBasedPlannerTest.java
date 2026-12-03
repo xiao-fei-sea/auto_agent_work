@@ -69,6 +69,19 @@ class RuleBasedPlannerTest {
     }
 
     @Test
+    @DisplayName("一句话多意图拆分为任务与日程并行步骤（W4.4.6）")
+    void multiIntentPlan() {
+        AgentPlan plan = planner.plan("安排项目启动会议，并创建项目准备任务，截止本周五");
+
+        assertEquals(3, plan.getSteps().size());
+        assertEquals(List.of("TASK", "CALENDAR", "REVIEWER"), plan.getSteps().stream()
+                .map(AgentStepPlan::getAgent).toList());
+        assertEquals("项目准备", plan.getSteps().get(0).getParams().get("title"));
+        assertEquals("项目启动会议", plan.getSteps().get(1).getParams().get("title"));
+        assertEquals(List.of("S1", "S2"), plan.getSteps().get(2).getDependsOn());
+    }
+
+    @Test
     @DisplayName("查询任务生成单步查询计划")
     void queryTaskPlan() {
         AgentPlan plan = planner.plan("查看我的任务列表");

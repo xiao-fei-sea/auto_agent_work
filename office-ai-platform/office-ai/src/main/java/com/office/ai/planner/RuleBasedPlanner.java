@@ -92,7 +92,18 @@ public class RuleBasedPlanner {
         String text = userRequest.trim();
         List<AgentStepPlan> steps = new ArrayList<>();
 
-        if (isCreateTask(text)) {
+        if (hasTaskCreateIntent(text) && isCreateSchedule(text)) {
+            // 一句话包含多类事务（W4.4.6）：任务与日程各生成一个步骤，二者无依赖可并行执行
+            steps.add(createTaskStep(text));
+            steps.add(createScheduleStep(text));
+            for (int index = 0; index < steps.size(); index++) {
+                steps.get(index).setStepId("S" + (index + 1));
+            }
+            if (containsAny(text, "通知", "提醒")) {
+                List<String> dependsOn = steps.stream().map(AgentStepPlan::getStepId).toList();
+                steps.add(notificationStep("S" + (steps.size() + 1), text, dependsOn, "任务与日程已安排，请及时处理"));
+            }
+        } else if (isCreateTask(text)) {
             steps.add(createTaskStep(text));
             if (containsAny(text, "通知", "提醒")) {
                 steps.add(notificationStep("S2", text, List.of("S1"), "任务已创建，请及时处理"));
@@ -285,6 +296,12 @@ public class RuleBasedPlanner {
         return text.contains("任务") && TASK_VERB.matcher(text).find();
     }
 
+    /** 任务创建意图（宽松版）：句中出现「任务」与任一创建动词即可，供多意图拆分使用 */
+    private boolean hasTaskCreateIntent(String text) {
+        return text.contains("任务")
+                && containsAny(text, "创建", "新建", "添加", "建立", "安排", "生成", "添加");
+    }
+
     private boolean isQueryTask(String text) {
         return text.contains("任务") && containsAny(text,
                 "查询", "查看", "查一下", "查下", "看看", "列出", "有哪些", "多少", "进度", "状态", "列表");
@@ -326,18 +343,45 @@ public class RuleBasedPlanner {
     // ---------------- 参数抽取 ----------------
 
     private String extractTaskTitle(String text) {
-        String title = TASK_VERB.matcher(text).replaceFirst("");
+        String source = text;
+        if (!TASK_VERB.matcher(source).find()) {
+            // 多意图句式（如「安排会议，并创建项目准备任务」）按分句定位任务片段
+            for (String clause : source.split("[，,；;。]")) {
+                if (clause.contains("任务") && containsAny(clause, "创建", "新建", "添加", "建立", "安排", "生成")) {
+                    source = clause;
+                    break;
+                }
+            }
+        }
+        String title = TASK_VERB.matcher(source).replaceFirst("");
         title = title.replaceAll("^(请|帮我|麻烦|帮忙|给我|请你|我想|我要|需要)+", "");
+        title = title.replaceAll("^给\\s*[\\u4e00-\\u9fa5]{2,4}\\s*(?:创建|新建|安排|添加|分配)?\\s*", "");
+        title = title.replaceAll("^(并|且|然后|接着|再)\\s*", "");
+        title = title.replaceAll("^(?:创建|新建|添加|建立|安排|生成|建|记|加)(?:一个|一条|个|条|一项)?(?:新的)?", "");
         title = title.replaceAll("^(标题|任务名|名称)\\s*[是为：:]*\\s*", "");
         title = title.replaceAll("^(一个|一条|个|条|一项)", "");
+        title = title.replaceAll("(?:任务|待办)$", "");
         title = title.split("负责人|负责|指派给|分配给|截止|完成时间|优先级|描述|备注")[0];
         title = TIME_PREFIX.split(title, 2)[0];
         return title.replaceAll("[，,。；;：:\\s]+$", "").trim();
     }
 
     private String extractScheduleTitle(String text) {
-        String title = SCHEDULE_VERB.matcher(text).replaceFirst("");
+        String source = text;
+        String[] clauses = source.split("[，,；;。]");
+        if (clauses.length > 1) {
+            // 多意图句式按分句定位日程片段，避免把任务描述并入日程标题
+            for (String clause : clauses) {
+                if (containsAny(clause, "日程", "会议", "开会")
+                        && containsAny(clause, "创建", "新建", "添加", "安排", "预约", "组织", "订", "约", "开")) {
+                    source = clause;
+                    break;
+                }
+            }
+        }
+        String title = SCHEDULE_VERB.matcher(source).replaceFirst("");
         title = title.replaceAll("^(请|帮我|麻烦|帮忙|给我|请你|我想|我要|需要)+", "");
+        title = title.replaceAll("^(并|且|然后|接着|再)\\s*", "");
         title = TIME_PREFIX.split(title, 2)[0];
         title = title.replaceAll("在[^，,。；;\\s]{1,20}?(?:开会|开个会|会议|讨论|进行).*$", "");
         title = title.replaceAll("[，,。；;：:\\s]+$", "").trim();
