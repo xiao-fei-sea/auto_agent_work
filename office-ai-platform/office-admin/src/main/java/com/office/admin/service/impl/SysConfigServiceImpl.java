@@ -3,6 +3,7 @@ package com.office.admin.service.impl;
 import java.util.List;
 
 import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.office.admin.entity.SysConfig;
@@ -33,5 +34,19 @@ public class SysConfigServiceImpl implements SysConfigService {
             vo.setDescription(c.getDescription());
             return vo;
         }).toList();
+    }
+
+    @Override
+    public String getValue(String configKey, String defaultValue) {
+        if (!StringUtils.hasText(configKey)) {
+            return defaultValue;
+        }
+        SysConfig config = configMapper.selectOne(new LambdaQueryWrapper<SysConfig>()
+                .eq(SysConfig::getConfigKey, configKey)
+                .last("LIMIT 1"));
+        if (config == null || !StringUtils.hasText(config.getConfigValue())) {
+            return defaultValue;
+        }
+        return config.getConfigValue().trim();
     }
 }

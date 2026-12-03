@@ -25,6 +25,10 @@ public interface AgentStepMapper extends BaseMapper<AgentStep> {
     @Select("SELECT MAX(step_no) FROM agent_step WHERE execution_id = #{executionId} AND deleted = 0")
     Integer maxStepNo(@Param("executionId") Long executionId);
 
+    /** 按幂等键查询步骤，用于计划落库时去重（W5.4.4） */
+    @Select("SELECT * FROM agent_step WHERE idempotent_key = #{idempotentKey} AND deleted = 0 LIMIT 1")
+    AgentStep selectByIdempotentKey(@Param("idempotentKey") String idempotentKey);
+
     /**
      * 步骤状态 CAS 更新：只有当前状态与期望值一致才更新，防止重复执行覆盖结果。
      *

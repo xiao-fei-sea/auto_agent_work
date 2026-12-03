@@ -15,6 +15,7 @@ import java.util.concurrent.ThreadLocalRandom;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.stereotype.Component;
 
@@ -40,6 +41,7 @@ import com.office.ai.vo.ExecutionSubmitVO;
 import com.office.common.exception.BusinessException;
 import com.office.common.result.ResultCode;
 import com.office.common.security.LoginUser;
+import com.office.admin.service.SysConfigService;
 import com.office.system.service.SysUserService;
 
 import jakarta.annotation.Resource;
@@ -92,6 +94,12 @@ public class Coordinator {
     @Resource
     private RedisLock redisLock;
 
+    @Resource
+    private SysConfigService sysConfigService;
+
+    /** 单次执行最大步骤数配置键（W5.4.4） */
+    private static final String CONFIG_MAX_STEPS = "agent.max.steps";
+
     @Resource(name = "agentExecutorPool")
     private ThreadPoolTaskExecutor agentExecutorPool;
 
@@ -125,7 +133,7 @@ public class Coordinator {
         }
         AgentPlan plan;
         try {
-            plan = planValidator.validate(plannerAgent.plan(execution.getUserRequest()));
+            plan = planValidator.validate(plannerAgent.plan(execution.getUserRequest()), maxSteps());
             savePlan(executionId, plan);
         } catch (BusinessException e) {
             failExecution(executionId, e.getMessage());
@@ -217,6 +225,18 @@ public class Coordinator {
         failExecution(executionId, reason);
     }
 
+    /** 读取步骤数上限：优先 sys_config，缺省或非法时回退默认 20 */
+    private int maxSteps() {
+        String value = sysConfigService.getValue(CONFIG_MAX_STEPS, String.valueOf(PlanValidator.MAX_STEPS));
+        try {
+            int steps = Integer.parseInt(value.trim());
+            return steps > 0 ? steps : PlanValidator.MAX_STEPS;
+        } catch (NumberFormatException e) {
+            log.warn("配置 {} 值非法（{}），使用默认上限 {}", CONFIG_MAX_STEPS, value, PlanValidator.MAX_STEPS);
+            return PlanValidator.MAX_STEPS;
+        }
+    }
+
     // ---------------- 执行记录与计划落库 ----------------
 
     private AgentExecution createExecution(LoginUser loginUser, String userRequest, Long sessionId) {
@@ -244,9 +264,19 @@ public class Coordinator {
         int stepNo = 1;
         for (AgentStepPlan planStep : plan.getSteps()) {
             AgentStep step = planStep.toStepEntity(executionId, stepNo++);
-            // 同一次执行内步骤编码唯一，幂等键用于重复消息去重（W5.2.4）
-            step.setIdempotentKey(executionId + ":" + planStep.getStepId());
-            stepMapper.insert(step);
+            // 同一次执行内步骤编码唯一，幂等键用于重复消息去重（W5.2.4 / W5.4.4）
+            String idempotentKey = executionId + ":" + planStep.getStepId();
+            step.setIdempotentKey(idempotentKey);
+            if (stepMapper.selectByIdempotentKey(idempotentKey) != null) {
+                log.warn("执行 {} 步骤 {} 已存在，跳过重复创建", executionId, planStep.getStepId());
+                continue;
+            }
+            try {
+                stepMapper.insert(step);
+            } catch (DuplicateKeyException e) {
+                // 唯一索引冲突视为重复消息，直接跳过
+                log.warn("执行 {} 步骤 {} 幂等键冲突，跳过重复创建", executionId, planStep.getStepId());
+            }
         }
     }
 

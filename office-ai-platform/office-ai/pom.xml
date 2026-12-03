@@ -47,6 +47,12 @@
             <artifactId>office-workflow</artifactId>
             <version>${project.version}</version>
         </dependency>
+        <!-- 读取 sys_config 运行参数（W5.4.4：agent.max.steps 等） -->
+        <dependency>
+            <groupId>com.office</groupId>
+            <artifactId>office-admin</artifactId>
+            <version>${project.version}</version>
+        </dependency>
         <!-- 异步执行链路（W5.1.1）：计划/步骤消息通过 RabbitMQ 投递，支持死信与延迟重试 -->
         <dependency>
             <groupId>org.springframework.boot</groupId>

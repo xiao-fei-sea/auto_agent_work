@@ -43,18 +43,29 @@ public class PlanValidator {
             "taskId", "scheduleId", "fileId", "priority", "progress", "status", "scheduleType");
 
     /**
-     * 校验并规范化执行计划。
+     * 校验并规范化执行计划（步骤上限取默认 20）。
      *
      * @throws BusinessException 2001 计划非法 / 2002 Agent 不存在 / 2003 循环依赖 / 2004 步骤超限
      */
     public AgentPlan validate(AgentPlan plan) {
+        return validate(plan, MAX_STEPS);
+    }
+
+    /**
+     * 校验并规范化执行计划。
+     *
+     * @param maxSteps 步骤数上限，非正数时回退默认值；由调用方读取 {@code sys_config.agent.max.steps}（W5.4.4）
+     * @throws BusinessException 2001 计划非法 / 2002 Agent 不存在 / 2003 循环依赖 / 2004 步骤超限
+     */
+    public AgentPlan validate(AgentPlan plan, int maxSteps) {
         if (plan == null || plan.getSteps() == null || plan.getSteps().isEmpty()) {
             throw new BusinessException(ResultCode.PLAN_INVALID, "执行计划为空");
         }
+        int limit = maxSteps > 0 ? maxSteps : MAX_STEPS;
         List<AgentStepPlan> steps = plan.getSteps();
-        if (steps.size() > MAX_STEPS) {
+        if (steps.size() > limit) {
             throw new BusinessException(ResultCode.TOO_MANY_STEPS,
-                    "执行步骤数 " + steps.size() + " 超过上限 " + MAX_STEPS);
+                    "执行步骤数 " + steps.size() + " 超过上限 " + limit);
         }
 
         // 规则 1/2/3/7：逐步骤校验并规范化
