@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.office</groupId>
+        <artifactId>office-ai-platform</artifactId>
+        <version>1.0.0</version>
+    </parent>
+
+    <artifactId>office-ai</artifactId>
+    <name>office-ai</name>
+    <description>AI 模块：多 Agent 协同、Planner、工具调用、DAG 调度（W3～W5 实现）</description>
+
+    <dependencies>
+        <dependency>
+            <groupId>com.office</groupId>
+            <artifactId>office-common</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <!-- Spring AI 依赖在 W3.1（第 3 周）集成：需锁定与 Spring Boot 3 兼容的 1.x 版本线 -->
+        <!-- RabbitMQ 依赖在 W5.1（第 5 周）集成 -->
+    </dependencies>
+</project>

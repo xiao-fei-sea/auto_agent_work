@@ -1,0 +1,13 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: office-ai-platform
+
+# Knife4j 接口文档（W1.1.5）
+# 生产环境通过 application-prod.yml 关闭：knife4j.enable=false
+knife4j:
+  enable: true
+  setting:
+    language: zh_cn

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.office</groupId>
+        <artifactId>office-ai-platform</artifactId>
+        <version>1.0.0</version>
+    </parent>
+
+    <artifactId>office-task</artifactId>
+    <name>office-task</name>
+    <description>任务模块：任务创建、分配、状态流转、评论与操作记录（W2.2 实现）</description>
+
+    <dependencies>
+        <dependency>
+            <groupId>com.office</groupId>
+            <artifactId>office-common</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+    </dependencies>
+</project>

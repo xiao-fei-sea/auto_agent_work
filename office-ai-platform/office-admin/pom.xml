@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.office</groupId>
+        <artifactId>office-ai-platform</artifactId>
+        <version>1.0.0</version>
+    </parent>
+
+    <artifactId>office-admin</artifactId>
+    <name>office-admin</name>
+    <description>管理模块：数据统计、操作日志、系统配置（W7.1 实现）</description>
+
+    <dependencies>
+        <dependency>
+            <groupId>com.office</groupId>
+            <artifactId>office-common</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+    </dependencies>
+</project>
