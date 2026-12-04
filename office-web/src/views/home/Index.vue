@@ -135,7 +135,7 @@ onMounted(async () => {
 
 .welcome {
   margin-bottom: 16px;
-  background: linear-gradient(135deg, #1f2937 0%, #374151 100%);
+  background: linear-gradient(135deg, #bde557 0%, #6d84a9 100%);
   border: none;
 }
 
