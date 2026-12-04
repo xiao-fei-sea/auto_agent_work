@@ -23,19 +23,20 @@ import com.office.common.exception.BusinessException;
 import com.office.common.result.ResultCode;
 
 /**
- * 兼容 OpenAI API 的模型客户端（W3.1.2 / W3.1.4）。
+ * LangChain 模型客户端代理（AI 部分改为 Python LangChain 框架）。
  *
- * <p>Spring AI 1.x 与 Spring Boot 3 的版本线兼容性验证结论见
- * {@code docs/10-AI模型验证报告.md}；本项目按风险的降级预案（开发计划第 13 节），
- * 使用 Spring 6 {@code RestClient} 直连 OpenAI 兼容接口，避免额外传递依赖。</p>
+ * <p>原手写 OpenAI 协议直连实现已删除，本类只负责 HTTP 调用 Python 服务
+ * {@code POST /v1/chat}（LangChain ChatOpenAI 承载协议适配），请求/响应契约
+ * 与 {@link LlmChatRequest}/{@link LlmChatResponse} 字段严格一致。</p>
  *
- * <p>超时控制：连接 5s / 读取 60s；失败重试 2 次（指数退避）；
- * 重试耗尽后统一转业务错误码 2007，不向上抛出底层网络异常。</p>
+ * <p>超时控制与重试语义自原实现移植：连接 5s / 读取 60s；失败重试 maxRetries 次
+ * （指数退避）；重试耗尽统一转业务错误码 2007，模型返回内容非法转 2008（不重试），
+ * 不向上抛出底层网络异常。</p>
  */
 @Component
-public class OpenAiCompatibleLlmClient implements LlmClient {
+public class LangChainLlmClient implements LlmClient {
 
-    private static final Logger log = LoggerFactory.getLogger(OpenAiCompatibleLlmClient.class);
+    private static final Logger log = LoggerFactory.getLogger(LangChainLlmClient.class);
 
     private final AiProperties properties;
 
@@ -43,14 +44,14 @@ public class OpenAiCompatibleLlmClient implements LlmClient {
 
     private final RestClient restClient;
 
-    public OpenAiCompatibleLlmClient(AiProperties properties, ObjectMapper objectMapper) {
+    public LangChainLlmClient(AiProperties properties, ObjectMapper objectMapper) {
         this.properties = properties;
         this.objectMapper = objectMapper;
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(Duration.ofMillis(properties.getConnectTimeoutMs()));
         factory.setReadTimeout(Duration.ofMillis(properties.getReadTimeoutMs()));
         this.restClient = RestClient.builder()
-                .baseUrl(trimTrailingSlash(properties.getBaseUrl()))
+                .baseUrl(trimTrailingSlash(properties.getServiceUrl()))
                 .requestFactory(factory)
                 .build();
     }
@@ -78,9 +79,9 @@ public class OpenAiCompatibleLlmClient implements LlmClient {
         for (int attempt = 1; attempt <= attempts; attempt++) {
             try {
                 String response = restClient.post()
-                        .uri("/chat/completions")
+                        .uri("/v1/chat")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .header("Authorization", "Bearer " + properties.getApiKey())
+                        .header("X-Internal-Token", properties.getInternalToken())
                         .body(body)
                         .retrieve()
                         .body(String.class);
@@ -98,7 +99,7 @@ public class OpenAiCompatibleLlmClient implements LlmClient {
                     break;
                 }
             } catch (BusinessException e) {
-                // 模型返回 200 但内容非法（2008），直接上抛由上层降级，不当作网络错误重试
+                // 内容非法（2008）直接上抛由上层降级，不当作网络错误重试
                 throw e;
             } catch (Exception e) {
                 lastError = e;
@@ -112,28 +113,27 @@ public class OpenAiCompatibleLlmClient implements LlmClient {
         throw new BusinessException(ResultCode.AI_UNAVAILABLE);
     }
 
+    /** 请求体与 Python 侧 ChatRequestModel 契约对齐（字段名为 Java DTO 原名） */
     private Map<String, Object> buildBody(LlmChatRequest request) {
         Map<String, Object> body = new LinkedHashMap<>();
-        body.put("model", properties.getModel());
-        body.put("temperature", request.getTemperature() == null
-                ? properties.getTemperature() : request.getTemperature());
-        body.put("max_tokens", request.getMaxTokens() == null
-                ? properties.getMaxTokens() : request.getMaxTokens());
         body.put("messages", toMessagePayload(request.getMessages()));
         if (!request.getTools().isEmpty()) {
             List<Map<String, Object>> tools = new ArrayList<>();
             for (LlmToolDefinition definition : request.getTools()) {
-                Map<String, Object> function = new LinkedHashMap<>();
-                function.put("name", definition.getName());
-                function.put("description", definition.getDescription());
-                function.put("parameters", definition.getParameters());
-                tools.add(Map.of("type", "function", "function", function));
+                Map<String, Object> tool = new LinkedHashMap<>();
+                tool.put("name", definition.getName());
+                tool.put("description", definition.getDescription());
+                tool.put("parameters", definition.getParameters());
+                tools.add(tool);
             }
             body.put("tools", tools);
-            body.put("tool_choice", "auto");
         }
-        if (request.isJsonMode()) {
-            body.put("response_format", Map.of("type", "json_object"));
+        body.put("jsonMode", request.isJsonMode());
+        if (request.getTemperature() != null) {
+            body.put("temperature", request.getTemperature());
+        }
+        if (request.getMaxTokens() != null) {
+            body.put("maxTokens", request.getMaxTokens());
         }
         return body;
     }
@@ -143,27 +143,27 @@ public class OpenAiCompatibleLlmClient implements LlmClient {
         for (LlmMessage message : messages) {
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("role", message.getRole());
+            item.put("content", message.getContent() == null ? "" : message.getContent());
             if (LlmMessage.TOOL.equals(message.getRole())) {
-                item.put("tool_call_id", message.getToolCallId());
-                item.put("content", message.getContent());
+                item.put("toolCallId", message.getToolCallId());
+                item.put("toolName", message.getToolName());
             } else if (!message.getToolCalls().isEmpty()) {
-                item.put("content", message.getContent());
                 List<Map<String, Object>> calls = new ArrayList<>();
                 for (LlmToolCall call : message.getToolCalls()) {
-                    calls.add(Map.of(
-                            "id", call.getId(),
-                            "type", "function",
-                            "function", Map.of("name", call.getName(), "arguments", call.getArguments())));
+                    Map<String, Object> callItem = new LinkedHashMap<>();
+                    callItem.put("id", call.getId());
+                    callItem.put("name", call.getName());
+                    callItem.put("arguments", call.getArguments());
+                    calls.add(callItem);
                 }
-                item.put("tool_calls", calls);
-            } else {
-                item.put("content", message.getContent() == null ? "" : message.getContent());
+                item.put("toolCalls", calls);
             }
             payload.add(item);
         }
         return payload;
     }
 
+    /** 响应解析：与 Python 侧 ChatResponseModel 契约对齐 */
     private LlmChatResponse parse(String response) {
         if (!StringUtils.hasText(response)) {
             throw new BusinessException(ResultCode.MODEL_OUTPUT_INVALID, "模型未返回内容");
@@ -174,26 +174,24 @@ public class OpenAiCompatibleLlmClient implements LlmClient {
         } catch (Exception e) {
             throw new BusinessException(ResultCode.MODEL_OUTPUT_INVALID, "模型返回内容不是合法 JSON");
         }
-        JsonNode choices = root.path("choices");
-        if (!choices.isArray() || choices.isEmpty()) {
+        if (!root.has("content") && !root.has("toolCalls")) {
             throw new BusinessException(ResultCode.MODEL_OUTPUT_INVALID, "模型未返回有效结果");
         }
-        JsonNode message = choices.get(0).path("message");
         LlmChatResponse result = new LlmChatResponse();
-        result.setContent(message.path("content").asText(null));
-        JsonNode toolCalls = message.path("tool_calls");
+        JsonNode content = root.get("content");
+        result.setContent(content == null || content.isNull() ? null : content.asText());
+        JsonNode toolCalls = root.path("toolCalls");
         if (toolCalls.isArray()) {
             for (JsonNode call : toolCalls) {
                 LlmToolCall toolCall = new LlmToolCall();
-                toolCall.setId(call.path("id").asText());
-                toolCall.setName(call.path("function").path("name").asText());
-                toolCall.setArguments(call.path("function").path("arguments").asText("{}"));
+                toolCall.setId(call.path("id").asText(null));
+                toolCall.setName(call.path("name").asText(null));
+                toolCall.setArguments(call.path("arguments").asText("{}"));
                 result.getToolCalls().add(toolCall);
             }
         }
-        JsonNode usage = root.path("usage");
-        result.setPromptTokens(usage.path("prompt_tokens").asInt(0));
-        result.setCompletionTokens(usage.path("completion_tokens").asInt(0));
+        result.setPromptTokens(root.path("promptTokens").asInt(0));
+        result.setCompletionTokens(root.path("completionTokens").asInt(0));
         return result;
     }
 
