@@ -106,6 +106,16 @@ if (-not $health) { throw "backend health check timeout" }
 $healthText = [System.Text.Encoding]::UTF8.GetString($health.RawContentStream.ToArray())
 Write-Output "[deploy] backend health: $healthText"
 
+Write-Output "===== STEP 3b: wait for ai-service health ====="
+$aiPort = Read-EnvValue 'AI_SERVICE_HOST_PORT' '8090'
+$aiHealth = Wait-Http -Url "http://127.0.0.1:$aiPort/health" -Timeout 120 -Check {
+    param($r)
+    $text = [System.Text.Encoding]::UTF8.GetString($r.RawContentStream.ToArray())
+    return ($text -match 'ok')
+}
+if (-not $aiHealth) { throw "ai-service health check timeout" }
+Write-Output "[deploy] ai-service health: ok (port $aiPort, works without API key)"
+
 Write-Output "===== STEP 4: 8 validations ====="
 $results = @()
 
