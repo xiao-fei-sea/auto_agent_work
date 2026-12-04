@@ -1,9 +1,7 @@
 package com.office.ai.service.impl;
 
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -11,16 +9,13 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
 import com.office.ai.dto.ChatDTO;
-import com.office.ai.llm.LlmChatRequest;
-import com.office.ai.llm.LlmChatResponse;
 import com.office.ai.llm.LlmClient;
 import com.office.ai.llm.LlmMessage;
-import com.office.ai.llm.LlmToolCall;
 import com.office.ai.llm.LlmToolDefinition;
+import com.office.ai.llm.LangChainAgentClient;
 import com.office.ai.service.AgentChatService;
 import com.office.ai.service.AgentSessionService;
 import com.office.ai.support.ChatPrompts;
-import com.office.ai.support.JsonUtils;
 import com.office.ai.support.OfflineAssistant;
 import com.office.ai.support.SessionMemoryStore;
 import com.office.ai.support.SessionMemoryStore.MemoryMessage;
@@ -36,17 +31,19 @@ import com.office.common.utils.SecurityUtils;
 import jakarta.annotation.Resource;
 
 /**
- * AI 对话服务实现（W3.2.3）。
+ * AI 对话服务实现（W3.2.3，AI 部分改为 Python LangChain 框架）。
  *
- * <p>模型可用时走 Function Calling 多轮工具交互；未配置密钥或模型返回
- * 2007/2008 时自动降级到 {@link OfflineAssistant}，保证对话链路可用。</p>
+ * <p>模型可用时将消息与工具定义交由 Python LangChain 服务跑 Agent 工具循环
+ * （原 Java 手写 Function Calling 循环已删除，工具执行经内部回调仍在后端完成授权与留痕）；
+ * 未配置密钥或模型返回 2007/2008 时自动降级到 {@link OfflineAssistant}，
+ * 保证对话链路可用。</p>
  */
 @Service
 public class AgentChatServiceImpl implements AgentChatService {
 
     private static final Logger log = LoggerFactory.getLogger(AgentChatServiceImpl.class);
 
-    /** 单轮对话最多进行的模型调用轮数，防止工具循环失控 */
+    /** 单轮对话最多进行的模型调用轮数，防止工具循环失控（下发给 Python Agent 循环） */
     private static final int MAX_MODEL_ROUNDS = 5;
 
     /** 携带的历史消息条数上限 */
@@ -63,6 +60,9 @@ public class AgentChatServiceImpl implements AgentChatService {
 
     @Resource
     private LlmClient llmClient;
+
+    @Resource
+    private LangChainAgentClient agentClient;
 
     @Resource
     private OfflineAssistant offlineAssistant;
@@ -138,7 +138,7 @@ public class AgentChatServiceImpl implements AgentChatService {
         return history;
     }
 
-    /** 模型分支：最多 5 轮工具交互 */
+    /** 模型分支：消息与工具定义交由 Python LangChain 服务跑 Agent 工具循环 */
     private ModelReply chatWithModel(String content, List<MemoryMessage> history, ToolContext context) {
         List<LlmMessage> messages = new ArrayList<>();
         messages.add(LlmMessage.system(ChatPrompts.SYSTEM));
@@ -151,42 +151,15 @@ public class AgentChatServiceImpl implements AgentChatService {
         messages.add(LlmMessage.user(content));
 
         List<LlmToolDefinition> tools = toolRegistry.definitions("CHAT");
-        int tokens = 0;
-        for (int round = 0; round < MAX_MODEL_ROUNDS; round++) {
-            LlmChatRequest request = new LlmChatRequest();
-            request.setMessages(messages);
-            request.setTools(tools);
-            LlmChatResponse response = llmClient.chat(request);
-            tokens += response.totalTokens();
-
-            if (response.getToolCalls().isEmpty()) {
-                String reply = StringUtils.hasText(response.getContent())
-                        ? response.getContent().trim() : "抱歉，我暂时无法回答这个问题。";
-                return new ModelReply(reply, tokens);
-            }
-            LlmMessage assistant = LlmMessage.assistant(response.getContent());
-            assistant.setToolCalls(response.getToolCalls());
-            messages.add(assistant);
-            for (LlmToolCall toolCall : response.getToolCalls()) {
-                messages.add(LlmMessage.tool(toolCall.getId(), toolCall.getName(),
-                        executeTool(context, toolCall)));
-            }
+        LangChainAgentClient.AgentReply reply =
+                agentClient.agent(messages, tools, context, MAX_MODEL_ROUNDS);
+        if (reply.roundsExceeded()) {
+            return new ModelReply("本次请求涉及的操作较多，已超出单轮对话处理上限，请拆分后再试。",
+                    reply.tokens());
         }
-        return new ModelReply("本次请求涉及的操作较多，已超出单轮对话处理上限，请拆分后再试。", tokens);
-    }
-
-    /** 执行模型发起的工具调用，失败以 JSON 结果回传，避免中断对话 */
-    private String executeTool(ToolContext context, LlmToolCall toolCall) {
-        Map<String, Object> args = new LinkedHashMap<>(JsonUtils.toMap(toolCall.getArguments()));
-        try {
-            return JsonUtils.toJson(toolRegistry.execute("CHAT", context, toolCall.getName(), args));
-        } catch (BusinessException e) {
-            log.warn("工具 {} 执行失败：{}", toolCall.getName(), e.getMessage());
-            Map<String, Object> error = new LinkedHashMap<>();
-            error.put("success", false);
-            error.put("error", e.getMessage());
-            return JsonUtils.toJson(error);
-        }
+        String text = StringUtils.hasText(reply.content())
+                ? reply.content().trim() : "抱歉，我暂时无法回答这个问题。";
+        return new ModelReply(text, reply.tokens());
     }
 
     /** 由可信登录上下文构造工具上下文，禁止从请求参数取身份 */
