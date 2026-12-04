@@ -1,0 +1,7 @@
+# Python LangChain AI 网关依赖（锁定主版本，保证本地与容器构建一致）
+fastapi>=0.115,<1
+uvicorn>=0.30,<1
+langchain>=1.5,<2
+langchain-openai>=1.8,<2
+httpx>=0.27,<1
+pydantic>=2.7,<3
