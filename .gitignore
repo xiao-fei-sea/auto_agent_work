@@ -33,3 +33,10 @@ office-ai-platform/uploads/
 # ===== 操作系统 =====
 Thumbs.db
 .DS_Store
+
+# ===== 文档 =====
+docs/
+
+# ===== Python =====
+__pycache__/
+*.pyc
